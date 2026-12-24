@@ -35,15 +35,22 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
     writeSync(fd, Buffer.from('MoonTogether'), 0, 12, sparse - 12)
     closeSync(fd)
   }
-  const server = spawn(process.execPath, ['server.mjs'], {
-    env: {
-      ...process.env,
-      PORT: process.env.TEST_PORT || '3131',
-      STUN_URL: '',
-    },
-    stdio: 'inherit',
-  })
-  t.after(() => server.kill())
+  const live = process.env.LIVE_ORIGIN
+  if (live) {
+    const origin = new URL(live)
+    assert.equal(origin.protocol, 'https:')
+    assert.equal(live, origin.origin, 'Use an HTTPS origin without a path')
+  } else {
+    const server = spawn(process.execPath, ['server.mjs'], {
+      env: {
+        ...process.env,
+        PORT: process.env.TEST_PORT || '3131',
+        STUN_URL: '',
+      },
+      stdio: 'inherit',
+    })
+    t.after(() => server.kill())
+  }
   const b = await chromium.launch({
     executablePath: process.env.CHROME,
     args: [
@@ -72,16 +79,21 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
       if (m.type() === 'error') console.log(m.text().split('#')[0])
     })
   }
-  const url = 'http://127.0.0.1:' + (process.env.TEST_PORT || '3131') + '/'
-  for (let i = 0; i < 100; i++) {
-    if (
-      await fetch(url + 'health')
-        .then((r) => r.ok)
-        .catch(() => false)
-    )
-      break
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
+  const url = live
+    ? live + '/'
+    : 'http://127.0.0.1:' + (process.env.TEST_PORT || '3131') + '/'
+  const deadline = Date.now() + (live ? 120000 : 10000)
+  let healthy = false
+  do {
+    const response = await fetch(url + 'health', {
+      redirect: 'error',
+      signal: AbortSignal.timeout(10000),
+    }).catch(() => null)
+    healthy = response?.status === 204
+    if (healthy) break
+    await new Promise((resolve) => setTimeout(resolve, live ? 2000 : 100))
+  } while (Date.now() < deadline)
+  assert.ok(healthy, 'The signaling server health endpoint did not return 204')
   if (process.env.OUTAGE)
     await h.addInitScript(() => {
       // Delay the sender's file reads without mocking WebRTC or the decoder.
@@ -118,7 +130,9 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
       }
     }
   })
-  await g.goto(invite, { waitUntil: 'domcontentloaded' })
+  await g.goto(invite, { waitUntil: 'domcontentloaded' }).catch(() => {
+    throw Error('Could not open invitation')
+  })
   const start = Date.now()
   await enter(g, 'Sol')
   const inspect = async () => {
@@ -421,10 +435,13 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
     await g.waitForFunction(() => movie.currentTime > 12)
     if (!process.env.SOURCE) {
       await g.click('#leave')
-      await h.waitForFunction(() =>
-        document.querySelector('#lock').getAttribute('aria-pressed') === 'true' &&
-        local.srcObject === null &&
-        document.querySelector('#mic').getAttribute('aria-pressed') === 'false'
+      await h.waitForFunction(
+        () =>
+          document.querySelector('#lock').getAttribute('aria-pressed') ===
+            'true' &&
+          local.srcObject === null &&
+          document.querySelector('#mic').getAttribute('aria-pressed') ===
+            'false',
       )
     }
   } catch (e) {

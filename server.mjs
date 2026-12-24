@@ -12,7 +12,7 @@ import { WebSocketServer, WebSocket } from 'ws'
 
 const {
   PORT = '3000',
-  ORIGIN,
+  ORIGIN = process.env.RENDER_EXTERNAL_URL,
   TURN_URL,
   TURN_SECRET,
   STUN_URL = 'stun:stun.l.google.com:19302',

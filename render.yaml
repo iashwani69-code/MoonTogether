@@ -5,10 +5,8 @@ services:
     plan: free
     buildCommand: npm ci --include=dev && npm run build && npm prune --omit=dev
     startCommand: npm start
-    autoDeployTrigger: off
+    autoDeployTrigger: "off"
     healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
-        value: 24
-      - key: ORIGIN
-        sync: false
+        value: "24"
