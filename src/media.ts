@@ -146,10 +146,15 @@ export async function setupMedia(
   function prefetch() {
     if (file || !size || closed) return
     for (const id of waiters.keys()) request(id)
-    if (!Number.isFinite(video.duration) || !video.duration) return
-    const needed = Math.ceil(
-      ((seconds() - buffered(video)) * size) / video.duration / BLOCK,
-    )
+    // While the demuxer probes a long file, overlap sequential reads
+    // without guessing a bitrate or filling the entire cache.
+    if (!cursor) return
+    const needed =
+      Number.isFinite(video.duration) && video.duration
+        ? Math.ceil(
+            ((seconds() - buffered(video)) * size) / video.duration / BLOCK,
+          )
+        : 2
     const start = Math.floor(cursor / BLOCK)
     for (
       let id = start;

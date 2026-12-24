@@ -12,8 +12,9 @@ export function calls(
     pc: RTCPeerConnection | undefined,
     front = true,
     partner = false
-  remote.srcObject = inbound
-  local.srcObject = stream
+  // Empty streams can prevent window.load from firing in Chromium.
+  let epoch = 0
+  let constrained: MediaStreamTrack | undefined
   const sender = (kind: string) =>
     pc?.getTransceivers().find((t) => t.receiver.track.kind === kind)?.sender
   function show() {
@@ -30,6 +31,7 @@ export function calls(
         : 1)
   }
   async function change(kind: 'audio' | 'video', flip = false) {
+    const request = epoch
     const btn = el(kind === 'audio' ? 'mic' : 'cam')
     if (btn.disabled) return
     btn.disabled = true
@@ -54,14 +56,24 @@ export function calls(
                 video: {
                   width: { ideal: 1280 },
                   height: { ideal: 720 },
+                  frameRate: { ideal: 24, max: 30 },
                   facingMode: front ? 'user' : 'environment',
                 },
               },
         )
         const track = s.getTracks()[0]
+        if (request !== epoch) {
+          track.stop()
+          return
+        }
         try {
           await sender(kind)?.replaceTrack(track)
+          if (request !== epoch) {
+            track.stop()
+            return
+          }
           stream.addTrack(track)
+          if (kind === 'video') local.srcObject = stream
         } catch (e) {
           track.stop()
           throw e
@@ -126,6 +138,7 @@ export function calls(
   return {
     track(t: MediaStreamTrack) {
       inbound.addTrack(t)
+      if (remote.srcObject !== inbound) remote.srcObject = inbound
       t.onunmute = t.onmute = show
     },
     attach(connection: RTCPeerConnection) {
@@ -146,23 +159,47 @@ export function calls(
     disconnect() {
       pc = undefined
       partner = false
-      remote.srcObject = inbound = new MediaStream()
+      remote.srcObject = null
+      inbound = new MediaStream()
       show()
     },
     close() {
-      stream.getTracks().forEach((t) => t.stop())
+      epoch++
+      stream.getTracks().forEach((t) => {
+        t.stop()
+        stream.removeTrack(t)
+      })
+      local.srcObject = null
+      for (const key of ['mic', 'cam'])
+        el(key).setAttribute('aria-pressed', 'false')
+      show()
     },
     adapt(rate: number, overloaded: boolean) {
       const tx = sender('video')
       if (!tx?.track) return
       if (overloaded || rate < 1500000) reducedUntil = performance.now() + 15000
+      // Adapt camera *capture* as well as RTP. Scaling only after capture
+      // keeps the high-resolution preview and sensor running under load.
+      const low = performance.now() < reducedUntil
+      const camera = tx.track
+      if (low !== (constrained === camera)) {
+        constrained = low ? camera : undefined
+        void camera
+          .applyConstraints({
+            width: { ideal: low ? 320 : 1280 },
+            height: { ideal: low ? 180 : 720 },
+            frameRate: { ideal: low ? 12 : 24, max: low ? 15 : 30 },
+            facingMode: front ? 'user' : 'environment',
+          })
+          .catch(() => {})
+      }
       const params = tx.getParameters(),
         encoding = params.encodings[0]
       const cap = performance.now() < reducedUntil ? 150000 : 1200000
       if (encoding && encoding.maxBitrate !== cap) {
         encoding.maxBitrate = cap
         encoding.maxFramerate = cap < 200000 ? 12 : 24
-        encoding.scaleResolutionDownBy = cap < 200000 ? 3 : 1
+        encoding.scaleResolutionDownBy = 1
         void tx.setParameters(params).catch(() => {})
       }
     },

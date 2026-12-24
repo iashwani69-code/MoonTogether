@@ -289,6 +289,14 @@ el('entry').onsubmit = (e) => {
       }
     },
     disconnected: disconnect,
+    ended(locked) {
+      call.close()
+      clearInterval(countdown)
+      if (locked) {
+        el('lock').setAttribute('aria-pressed', 'true')
+        notice('Room locked. Unlock to admit another guest.')
+      }
+    },
     track: call.track,
     ready(control, media, connection) {
       if (!host) history.replaceState(null, '', location.pathname)
@@ -403,8 +411,15 @@ el('play').onclick = () => {
 el('back').onclick = () => action('seek', movie.currentTime - 10)
 el('forward').onclick = () => action('seek', movie.currentTime + 10)
 seek.onchange = () => action('seek', +seek.value)
-el('theater').onclick = () =>
-  el('room').classList.toggle('theater', toggle('theater'))
+let chatWasOpen = false
+el('theater').onclick = () => {
+  const active = toggle('theater')
+  el('room').classList.toggle('theater', active)
+  if (active) {
+    chatWasOpen = !el('chat').hidden
+    if (matchMedia('(max-width: 900px)').matches) el('chat').hidden = true
+  } else el('chat').hidden = !chatWasOpen
+}
 el('fullscreen').onclick = async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen()
@@ -420,6 +435,7 @@ el('fullscreen').onclick = async () => {
 const clock = (t: number) =>
   new Date((t || 0) * 1000).toISOString().slice(11, 19)
 setInterval(() => {
+  if (el('room').hidden) return
   for (const key of ['play', 'back', 'forward', 'seek']) {
     el(key).disabled = !dc || !movie.readyState || (!host && solo)
   }
@@ -427,8 +443,10 @@ setInterval(() => {
   seek.max = String(duration)
   if (!seek.matches(':active')) seek.value = String(movie.currentTime)
   el('time').textContent = clock(movie.currentTime) + ' / ' + clock(duration)
-  el('play').setAttribute('aria-pressed', String(playing))
-  el('play').textContent = el('play').ariaLabel = playing ? 'Pause' : 'Play'
+  if (el('play').getAttribute('aria-pressed') !== String(playing)) {
+    el('play').setAttribute('aria-pressed', String(playing))
+    el('play').textContent = el('play').ariaLabel = playing ? 'Pause' : 'Play'
+  }
   if (dc) {
     if (host && movie.readyState >= 3 && blocked) availability(true)
     if (
@@ -449,6 +467,7 @@ let frames = 0,
   previousDrops = 0,
   prev = performance.now()
 setInterval(async () => {
+  if (el('room').hidden) return
   if (dc) {
     lastPing = Date.now()
     send({ type: 'ping', sent: lastPing })
@@ -483,7 +502,7 @@ setInterval(async () => {
         : 'Direct'
       call.adapt(
         r.availableOutgoingBitrate,
-        !!q && q.droppedVideoFrames > previousDrops + 5,
+        !!q && q.droppedVideoFrames > previousDrops + 2,
       )
       previousDrops = q?.droppedVideoFrames ?? 0
     }
@@ -494,7 +513,7 @@ setInterval(async () => {
         : 'Unavailable'
     }
   })
-  el('stats').innerText = Object.entries(metrics)
+  el('stats').textContent = Object.entries(metrics)
     .map(([k, v]) => k + ' · ' + v)
     .join('\n')
 }, 2000)

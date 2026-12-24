@@ -10,6 +10,7 @@ type Options = {
   ) => void
   track: (track: MediaStreamTrack) => void
   disconnected: () => void
+  ended: (locked: boolean) => void
 }
 
 const hex = (bytes: Uint8Array) =>
@@ -123,6 +124,7 @@ export function connect(opts: Options) {
 
   type Signal = {
     type: string
+    locked?: boolean
     generation: number
     iceServers: RTCIceServer[]
     candidate: RTCIceCandidateInit
@@ -131,8 +133,19 @@ export function connect(opts: Options) {
   async function receive(m: Signal) {
     if (m.type === 'joined') {
       retries = 0
-      if (host && locked !== undefined) send({ type: 'lock', value: locked })
+      if (host && m.locked && locked !== true) {
+        locked = true
+        opts.ended(true)
+      } else if (host && locked !== undefined)
+        send({ type: 'lock', value: locked })
       status(host ? 'Waiting for guest' : 'Waiting for host')
+      return
+    }
+    if (m.type === 'departed') {
+      reset()
+      locked = true
+      status('Guest left · room locked')
+      opts.ended(true)
       return
     }
     if (m.type === 'away') {
@@ -186,6 +199,7 @@ export function connect(opts: Options) {
       reset()
       if (e.code >= 4000) {
         stopped = true
+        opts.ended(false)
         status(e.reason || 'Room unavailable')
         return
       }

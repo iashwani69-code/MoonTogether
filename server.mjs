@@ -72,14 +72,15 @@ const wss = new WebSocketServer({
 })
 const rooms = new Map()
 const attempts = new Map()
-function allow(map, key, max) {
+function allow(map, key, max, cost = 1) {
   const now = Date.now()
   let entry = map.get(key)
   if (!entry || entry.until < now) {
     entry = { count: 0, until: now + 60000 }
     map.set(key, entry)
   }
-  return ++entry.count <= max
+  entry.count += cost
+  return entry.count <= max
 }
 server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => socket.destroy())
@@ -99,11 +100,11 @@ server.on('upgrade', (req, socket, head) => {
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
 })
-function iceServers() {
+function iceServers(created) {
   const servers = STUN_URL ? [{ urls: STUN_URL }] : []
   if (TURN_URL && TURN_SECRET) {
     const username =
-      Math.floor((Date.now() + 24 * HOUR) / 1000) +
+      Math.floor((created + 24 * HOUR) / 1000) +
       ':' +
       randomBytes(12).toString('hex')
     const credential = createHmac('sha1', TURN_SECRET)
@@ -126,6 +127,13 @@ function endRoom(room) {
 const digest = (value) => createHash('sha256').update(value).digest()
 const token = (value) =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+// Only the reserved guest can resume automatically. Once the reservation
+// is released, require the host to unlock before admitting another guest.
+function releaseGuest(room) {
+  room.guest = undefined
+  room.locked = true
+  send(room.host.ws, { type: 'departed' })
+}
 function start(room) {
   if (!room.host.ws || !room.guest?.ws) return
   room.generation++
@@ -133,7 +141,8 @@ function start(room) {
     send(slot.ws, {
       type: 'start',
       generation: room.generation,
-      iceServers: iceServers(),
+      // Reuse credentials across ICE retries. They expire with the room.
+      iceServers: (slot.iceServers ??= iceServers(room.created)),
     })
   }
 }
@@ -150,7 +159,11 @@ wss.on('connection', (ws) => {
   ws.on('error', () => ws.terminate())
   ws.on('message', (data, binary) => {
     if (ws.readyState !== WebSocket.OPEN) return
-    if (binary || !allow(rate, 'signal', 600))
+    if (
+      binary ||
+      !allow(rate, 'signal', 600) ||
+      !allow(rate, 'bytes', 1024 * 1024, data.length)
+    )
       return ws.close(4008, 'Signal limit reached')
     let m
     try {
@@ -201,7 +214,7 @@ wss.on('connection', (ws) => {
       if (!timingSafeEqual(target.pin, pin)) return deny()
       clearTimeout(timeout)
       room = target
-      room[role] = { ws, resume }
+      room[role] = { ws, resume, iceServers: slot?.iceServers }
       slot?.ws?.close(4001, 'Session replaced')
       send(ws, { type: 'joined', locked: room.locked })
       start(room)
@@ -211,8 +224,7 @@ wss.on('connection', (ws) => {
     if (m.type === 'leave') {
       if (role === 'host') endRoom(room)
       else {
-        room.guest = undefined
-        send(room.host.ws, { type: 'away' })
+        releaseGuest(room)
         ws.close(1000)
       }
     } else if (
@@ -222,22 +234,43 @@ wss.on('connection', (ws) => {
     ) {
       room.locked = m.value
     } else if (m.generation === room.generation) {
-      if (m.type === 'restart' && allow(rate, 'restart', 10)) start(room)
+      if (m.type === 'restart') {
+        if (!allow(rate, 'restart', 10))
+          return ws.close(4008, 'Restart limit reached')
+        start(room)
+      }
       if (
         m.type === 'ice' &&
         typeof m.candidate?.candidate === 'string' &&
         m.candidate.candidate.length < 4096
       ) {
+        // Only relay RTCIceCandidateInit scalars, never arbitrary nested data.
+        const { candidate, sdpMid, sdpMLineIndex, usernameFragment } =
+          m.candidate
+        if (
+          (sdpMid != null &&
+            (typeof sdpMid !== 'string' || sdpMid.length > 256)) ||
+          (sdpMLineIndex != null &&
+            (!Number.isInteger(sdpMLineIndex) ||
+              sdpMLineIndex < 0 ||
+              sdpMLineIndex > 65535)) ||
+          (usernameFragment != null &&
+            (typeof usernameFragment !== 'string' ||
+              usernameFragment.length > 256))
+        )
+          return deny()
         send(room[other]?.ws, {
           type: 'ice',
           generation: room.generation,
-          candidate: m.candidate,
+          candidate: { candidate, sdpMid, sdpMLineIndex, usernameFragment },
         })
       }
       if (
         m.type === (role === 'host' ? 'offer' : 'answer') &&
-        typeof m.sdp === 'string'
+        typeof m.sdp === 'string' &&
+        room[role].sentSdp !== room.generation
       ) {
+        room[role].sentSdp = room.generation
         send(room[other]?.ws, {
           type: m.type,
           generation: room.generation,
@@ -269,7 +302,7 @@ setInterval(() => {
   for (const room of rooms.values()) {
     if (room.host.expires <= now || now - room.created >= 24 * HOUR)
       endRoom(room)
-    else if (room.guest?.expires <= now) room.guest = undefined
+    else if (room.guest?.expires <= now) releaseGuest(room)
   }
 }, 5000).unref()
-server.listen(Number(PORT))
+server.listen(Number(PORT), process.env.BIND_ADDR)

@@ -26,6 +26,7 @@ test(
       env: {
         ...process.env,
         PORT: '3721',
+        BIND_ADDR: '127.0.0.1',
         ORIGIN: origin,
         STUN_URL: '',
         TURN_URL: '',
@@ -94,6 +95,22 @@ test(
     host.write({ type: 'offer', sdp: 'stale', generation: generation - 1 })
     host.write({ type: 'offer', sdp: 'current', generation })
     assert.equal((await guest.read('offer')).sdp, 'current')
+    host.write({ type: 'offer', sdp: 'duplicate', generation })
+    host.write({
+      type: 'ice',
+      generation,
+      candidate: {
+        candidate: 'test',
+        sdpMid: '0',
+        sdpMLineIndex: 0,
+        unknown: { extra: 'data' },
+      },
+    })
+    assert.deepEqual((await guest.read('ice')).candidate, {
+      candidate: 'test',
+      sdpMid: '0',
+      sdpMLineIndex: 0,
+    })
     guest.write({ type: 'offer', sdp: 'wrong role', generation })
     guest.write({ type: 'answer', sdp: 'valid', generation })
     assert.equal((await host.read('answer')).sdp, 'valid')
@@ -108,5 +125,30 @@ test(
     host.write({ type: 'leave' })
     assert.equal((await once(resumed, 'close'))[0], 4001)
     await open(payload, true)
+
+    const ownerKey = token()
+    const owner = await open(join(ownerKey, true))
+    const visitor = await open(join(invite(ownerKey)))
+    await visitor.read('start')
+    await owner.read('start')
+    visitor.write({ type: 'leave' })
+    await owner.read('departed')
+    await open(join(invite(ownerKey)), true)
+    owner.write({ type: 'lock', value: false })
+    const nextGuest = await open(join(invite(ownerKey)))
+    await nextGuest.read('start')
+    owner.write({ type: 'leave' })
+
+    const protectedSecret = token()
+    const protectedKey = invite(protectedSecret)
+    const protectedHost = await open(join(protectedSecret, true))
+    for (let i = 0; i < 5; i++)
+      await open(join(protectedKey, false, '0000'), true)
+    await open(join(protectedKey), true)
+    protectedHost.write({ type: 'leave' })
+
+    const full = 'x'.repeat(60000)
+    for (let i = 0; i < 18; i++) other.write({ type: 'invalid', full })
+    assert.equal((await once(other, 'close'))[0], 4008)
   },
 )

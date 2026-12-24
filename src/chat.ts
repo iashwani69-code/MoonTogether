@@ -1,3 +1,4 @@
+import { acceptImage } from './images'
 import { el, input, notice } from './main'
 export function chat(
   send: (data: Record<string, unknown>) => boolean,
@@ -55,6 +56,8 @@ export function chat(
     row.append(label, document.createElement('br'), text)
     if (image) {
       const img = new Image()
+      img.loading = 'lazy'
+      img.decoding = 'async'
       img.src = image
       img.alt = 'Shared image'
       img.style.maxWidth = '100%'
@@ -76,6 +79,8 @@ export function chat(
     }
     row.append(respond, heart)
     list.append(row)
+    const images = list.querySelectorAll('img')
+    if (images.length > 8) images[0].closest('p')?.remove()
     if (list.childElementCount > 80) list.firstElementChild?.remove()
     list.scrollTop = list.scrollHeight
     if (!own) {
@@ -105,6 +110,8 @@ export function chat(
     r.onload = () => {
       const image = String(r.result),
         id = crypto.randomUUID()
+      if (!acceptImage(image))
+        return notice('Choose a valid image up to 4 megapixels.')
       for (let i = 0; i < image.length; i += 16000)
         if (
           !send({
@@ -119,7 +126,8 @@ export function chat(
     r.readAsDataURL(f)
     input('image').value = ''
   }
-  let received = 0, windowStart = 0
+  let received = 0,
+    windowStart = 0
   return {
     receive(m: { id: string; type: string; text: string; first: boolean }) {
       if (performance.now() - windowStart > 1000) {
@@ -147,14 +155,8 @@ export function chat(
       const row = document.getElementById('msg-' + id)
       if (type === 'message' && !row && typeof text === 'string')
         add(id, text.slice(0, 1600), false)
-      if (
-        type === 'image' &&
-        !row &&
-        /^data:image\/(gif|jpeg|png|webp);base64,[a-zA-Z0-9+/]+=*$/.test(
-          pending,
-        )
-      ) {
-        add(id, '', false, pending)
+      if (type === 'image' && !row) {
+        if (acceptImage(pending)) add(id, '', false, pending)
         pending = ''
       }
       if (type === 'love' && row) row.lastElementChild!.textContent = '♥'
