@@ -7,7 +7,7 @@
 [![Verify](https://github.com/iashwani69-code/MoonTogether/actions/workflows/verify.yml/badge.svg)](https://github.com/iashwani69-code/MoonTogether/actions/workflows/verify.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-d990bc)](LICENSE)
 
-**Pre-release · self-hosted.** No public deployment has been verified. Read the [test report](TEST_REPORT.md) and [limitations](LIMITATIONS.md) before relying on it.
+**Pre-release · self-hosted.** No public deployment has been verified. Read the [acceptance matrix](ACCEPTANCE.md), [test report](TEST_REPORT.md) and [limitations](LIMITATIONS.md) before relying on it.
 
 ![MoonTogether landing page](docs/home.png)
 
@@ -39,10 +39,10 @@ Open http://localhost:3000 in two browser contexts. Localhost is a secure contex
 
 Use one persistent Node instance behind a TLS proxy that forwards WebSocket upgrades to /signal. Set ORIGIN to the exact HTTPS frontend origin without a trailing slash. Set PORT if required. GET /health returns 204. Keep secrets in the host's runtime settings.
 
-- **Render** — import render.yaml as a Blueprint on the free plan where available. Set ORIGIN to the assigned HTTPS origin and redeploy if it changes. Free instances may sleep. Enable continuous deployment after tests by adding the Render deploy hook as the GitHub production environment secret DEPLOY_HOOK and setting repository variable ENABLE_DEPLOY to true. Manual deploys also work.
+- **Render** — import render.yaml as a Blueprint on the free plan where available. The server defaults to RENDER_EXTERNAL_URL. Set ORIGIN explicitly if using a different frontend origin. Free instances may sleep. Enable continuous deployment after tests by adding the Render deploy hook as the GitHub production environment secret DEPLOY_HOOK and setting repository variable ENABLE_DEPLOY to true. Manual deploys also work.
 - **Vercel frontend** — build with npm run build and serve dist. Set VITE_SIGNAL_URL before building to the separate wss endpoint ending in /signal. Configure the Node service's ORIGIN accordingly. Mirror server.mjs security headers on the static host, adding that exact WebSocket origin to connect-src. Never include relay secrets in a VITE variable.
 - **NAT traversal** — default STUN is stun:stun.l.google.com:19302. Configure STUN_URL to replace it. Set TURN_URL (comma-separated) and TURN_SECRET for a coturn server with REST credentials. Restrict private destination addresses, bandwidth and allocations on the relay. Relay traffic can be expensive.
-- **Verify** — check /health and WSS, open two different networks, verify the dashboard path, transfer, controls and calls, then test lock, leave and reconnection. A successful frontend build alone does not verify deployment.
+- **Verify** — check /health and WSS, open two different networks, verify the dashboard path, transfer, controls and calls, then test lock, leave and reconnection. Run LIVE_ORIGIN=https://your-host.example node tests/watch.mjs from a test machine against your own deployment. The probe checks /health and exercises a complete two-browser room over the deployed origin.
 
 ## Architecture
 
@@ -55,4 +55,4 @@ flowchart LR
  W --> V[Native player]
 ```
 
-[Architecture](ARCHITECTURE.md) · [Progress](PROGRESS.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [License](LICENSE)
+[Architecture](ARCHITECTURE.md) · [Progress](PROGRESS.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Audit](SECURITY_REPORT.md) · [License](LICENSE)

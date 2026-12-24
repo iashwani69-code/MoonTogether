@@ -3,8 +3,9 @@
 | Environment | Host and guest status |
 | --- | --- |
 | Desktop Linux, Playwright Chromium | Two isolated browser contexts connected locally, including a narrow guest viewport. See TEST_REPORT.md. |
+| Desktop Linux, Playwright WebKit | Playback and controls passed with local coturn available. Direct tests failed. This is not Safari. |
 | Android Chrome, iOS/iPadOS Safari | Targeted with responsive UI, inline media, touch controls and service worker streaming. No physical-device, emulator or simulator verification. |
-| Desktop Safari, WebKit, Firefox, Edge, Windows, macOS | Untested. Requires WebRTC, Web Crypto, native file decoding and stream-capable service workers on the guest. |
+| Desktop Safari, Firefox, Edge, Windows, macOS | Untested. Requires WebRTC, Web Crypto, native file decoding and stream-capable service workers on the guest. |
 | MP4 | Synthetic fast-start H.264 video verified in Chromium. AAC recommended for compatibility. |
 | MOV, MKV, WebM | Recognized for native decoding only. Container support does not imply codec or audio support. WebM worker playback separately smoke-tested. |
 
@@ -14,3 +15,5 @@
 - No built-in GIF search, sticker library, recorded voice notes or shared subtitle upload. Send local GIFs, images and stickers up to 300 KB. Messages are temporary, with up to 80 displayed. Audio ducking follows active call audio rather than speech detection.
 - The dashboard measures rendered FPS and average file bitrate. Encoded source FPS, isolated video bitrate and one-way call latency are unavailable. Drift is estimated at the guest. TURN requires separate credentials. Calls and transfer contend for the same network.
 - This pre-release has not been validated for production, hostile clients, long movies, low-memory devices, relay-only networks, severe packet loss or traffic spikes.
+
+On devices reporting four or fewer logical processors, the call camera starts with a 320 × 180 target at 12 fps for movies at least 1440 pixels tall. Other cases request HD capture and adapt on measured overload. Camera capture settings appear in the dashboard. The movie file is never resized or transcoded. Turning off camera video can free CPU for decoding.

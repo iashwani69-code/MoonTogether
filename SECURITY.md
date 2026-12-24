@@ -6,6 +6,6 @@ Treat the invitation as a bearer secret. URL fragments stay out of normal HTTP r
 
 Use HTTPS and WSS with a trusted signaling operator. WebRTC encrypts the connection. There is no independent fingerprint verification. A compromised signaling service can substitute peers. No permanent server movie or chat storage is implemented. Tab memory, clipboard, OS caches and screenshots are outside server control.
 
-New invitations expire after six hours. A room lasts at most 24 hours. Slots are reserved for about 90 seconds after network loss. A page reload loses the resume key. A host leave closes the room. PIN attempts, signals, payloads, rooms and connections are limited. Deploy edge rate limiting as well, especially behind shared proxies. Disable request-body logging.
+New invitations expire after six hours. A room lasts at most 24 hours. Slots are reserved for about 90 seconds after network loss. A page reload loses the resume key. A host leave closes the room. A guest departure or expired guest reservation locks the room and stops capture on the connected host. The host must unlock for a new guest. PIN attempts, signals, payloads, rooms and connections are limited. Deploy edge rate limiting as well, especially behind shared proxies. Disable request-body logging.
 
 Before production, audit relay abuse and image decoding resource limits, validate the deployment's origin and transport settings, and repeat cross-platform privacy and disconnect tests.

@@ -1,19 +1,12 @@
 # Progress
 
-## Implemented locally
+The existing local commits and GitHub's initial README commit were merged on main. The original title and both histories are retained. The [first GitHub verification](https://github.com/iashwani69-code/MoonTogether/actions/runs/51661089221) passed and deployment was skipped. The [profile README update](https://github.com/iashwani69-code/iashwani69-code/commit/dad3121c5480e905d29870ff998b1d6f0f49e640) adds a featured project while preserving the existing profile text and projects.
 
-- MIT application, original branding, responsive room and optional install manifest.
-- Two-person WebSocket signaling, limited invitations, PINs, locks and reconnection.
-- WebRTC byte-range streaming, SHA-256 checks, bounded prefetch, host-ordered shared controls, local tracks, calls, chat and reactions.
-- Browser and protocol tests, audit workflow, dependency update configuration and free Render blueprint.
+See [acceptance](ACCEPTANCE.md) for current evidence and remaining tests. The following steps block a stable release.
 
-## Release gates
+1. Connect a WebSocket-capable host and provision one free instance. Verify HTTPS, WSS, room isolation and the complete live browser journey. Configure authenticated TURN only with relay quotas and authorized funding.
+2. Diagnose direct ICE for WebKit and verify cross-network and mobile behavior, including iOS backgrounding, audio activation and thermal constraints.
+3. Resolve high-resolution frame losses and test feature-length media on distinct physical devices. Verify supported codecs, memory, battery and call quality.
+4. Complete the deployment security and accessibility reviews. Retest failures before marking stable.
 
-1. Restore the GitHub application installation's access to MoonTogether. Publish main, verify Actions and confirm the default branch. The repository existed publicly without commits at inspection. The cloud Git push and repository settings requests returned HTTP 403.
-2. Connect a WebSocket-capable host. Verify TLS, WebSocket upgrades, both peers and cleanup on the public deployment. Validate TURN in both direct and relay-only scenarios before advertising broad network support.
-3. Address high-resolution dropped frames and test all device pairings, long movies and constrained networks. Recheck abuse resistance, decoder resource limits, background behavior and memory under pressure.
-4. Publish verified results and live link. Create a versioned prerelease after remote verification. Do not mark stable until release gates pass.
-
-## GitHub presentation
-
-The existing public profile README was reviewed. Keep its introduction, existing projects and links. After publication add a featured project section linking to [MoonTogether](https://github.com/iashwani69-code/MoonTogether) with the description “Private two-person watch parties with WebRTC, shared playback, video calls and chat.” On the public profile, use Customize your pins to feature MoonTogether. In the repository About panel set the verified homepage and topics webrtc, typescript, watch-party, pwa and privacy. The connector lacks pin management. No unrelated repository changes were made.
+GitHub's settings API returned HTTP 403 for repository description and topics. In About, set the homepage only once verified and add webrtc, watch-party, typescript, pwa and privacy. Use Customize your pins on the public profile to feature MoonTogether. No unrelated projects were modified.
