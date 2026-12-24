@@ -1,1 +1,10 @@
-{"name":"MoonTogether","short_name":"MoonTogether","description":"Two hearts, one screen.","start_url":"./","display":"standalone","theme_color":"#0e0b1d","background_color":"#0e0b1d","icons":[{"src":"./logo.svg","sizes":"any","type":"image/svg+xml"}]}
+{
+  "name": "MoonTogether",
+  "short_name": "MoonTogether",
+  "description": "Two hearts, one screen.",
+  "start_url": "./",
+  "display": "standalone",
+  "theme_color": "#0e0b1d",
+  "background_color": "#0e0b1d",
+  "icons": [{ "src": "./logo.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

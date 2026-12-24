@@ -716,9 +716,10 @@
 <label><input type="checkbox" id="duck">Lower movie during calls</label>
 <label><input type="checkbox" id="hostOnly">Host controls only</label>
 <label>Buffer <select id="buffer"><option>30</option><option>60</option><option>90</option><option>120</option><option>180</option></select> s</label>
+<label hidden>Audio <select id="audioTrack"></select></label><label>Subtitles <select id="captions"><option>Off</option></select></label><label>Local VTT <input type="file" id="sidecar" accept=".vtt"></label>
 <button id="countdown">Countdown</button></div></details>
 <details><summary>Playback &amp; connection stats</summary><div id="stats"></div></details></div></section>
-<aside id="chat"><strong>Chat <svg viewBox="0 0 24 24"><use href="#heart"/></svg></strong>
+<aside id="chat"><button id="closeChat" aria-label="Close chat">×</button><strong>Chat <svg viewBox="0 0 24 24"><use href="#heart"/></svg></strong>
 <div id="messages" role="log"></div>
 <span id="typing" role="status"></span>
 <div class="row" aria-label="Quick reactions">

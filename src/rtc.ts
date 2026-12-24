@@ -3,21 +3,35 @@ type Options = {
   host: boolean
   pin: string
   status: (message: string) => void
-  ready: (control: RTCDataChannel, media: RTCDataChannel, pc: RTCPeerConnection) => void
+  ready: (
+    control: RTCDataChannel,
+    media: RTCDataChannel,
+    pc: RTCPeerConnection,
+  ) => void
   track: (track: MediaStreamTrack) => void
   disconnected: () => void
 }
 
-const hex = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+const hex = (bytes: Uint8Array) =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 export const createToken = () => hex(crypto.getRandomValues(new Uint8Array(32)))
 export async function inviteToken(hostSecret: string) {
-  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(hostSecret))))
+  return hex(
+    new Uint8Array(
+      await crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(hostSecret),
+      ),
+    ),
+  )
 }
 
 export function connect(opts: Options) {
   const { host, token, pin, status } = opts
   const resume = createToken()
-  const url = import.meta.env.VITE_SIGNAL_URL || new URL('/signal', location.href).href.replace(/^http/, 'ws')
+  const url =
+    import.meta.env.VITE_SIGNAL_URL ||
+    new URL('/signal', location.href).href.replace(/^http/, 'ws')
   let socket: WebSocket
   let peer: RTCPeerConnection | undefined
   let generation = 0
@@ -29,7 +43,8 @@ export function connect(opts: Options) {
   let pending: RTCIceCandidateInit[] = []
 
   function send(data: object) {
-    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ ...data, generation }))
+    if (socket.readyState === WebSocket.OPEN)
+      socket.send(JSON.stringify({ ...data, generation }))
   }
 
   function reset() {
@@ -59,7 +74,7 @@ export function connect(opts: Options) {
     pc.onicecandidate = ({ candidate }) => {
       if (pc === peer && candidate) send({ type: 'ice', candidate })
     }
-    pc.ontrack = event => {
+    pc.ontrack = (event) => {
       if (pc === peer) opts.track(event.track)
     }
     pc.onconnectionstatechange = () => {
@@ -71,13 +86,26 @@ export function connect(opts: Options) {
         }, 4500)
       }
     }
-    const control = pc.createDataChannel('control', { negotiated: true, id: 0, ordered: true })
-    const media = pc.createDataChannel('media', { negotiated: true, id: 1, ordered: true })
+    const control = pc.createDataChannel('control', {
+      negotiated: true,
+      id: 0,
+      ordered: true,
+    })
+    const media = pc.createDataChannel('media', {
+      negotiated: true,
+      id: 1,
+      ordered: true,
+    })
     let opened = false
     for (const dc of [control, media]) {
       dc.onclose = () => restart(pc)
       dc.onopen = () => {
-        if (!opened && pc === peer && media.readyState === 'open' && control.readyState === 'open') {
+        if (
+          !opened &&
+          pc === peer &&
+          media.readyState === 'open' &&
+          control.readyState === 'open'
+        ) {
           opened = true
           window.clearTimeout(watchdog)
           status('Connected')
@@ -125,7 +153,8 @@ export function connect(opts: Options) {
     } else if (m.type === 'offer' || m.type === 'answer') {
       await pc.setRemoteDescription({ type: m.type, sdp: m.sdp })
       if (pc !== peer) return
-      for (const candidate of pending.splice(0)) await pc.addIceCandidate(candidate)
+      for (const candidate of pending.splice(0))
+        await pc.addIceCandidate(candidate)
       if (!host) {
         for (const t of pc.getTransceivers()) t.direction = 'sendrecv'
         await pc.setLocalDescription(await pc.createAnswer())
@@ -141,16 +170,18 @@ export function connect(opts: Options) {
     socket = ws
     let queue = Promise.resolve()
     ws.onopen = () => send({ type: 'join', token, host, pin, resume })
-    ws.onmessage = e => {
-      queue = queue.then(async () => {
-        if (socket === ws && !stopped && ws.readyState === WebSocket.OPEN) {
-          await receive(JSON.parse(e.data))
-        }
-      }).catch(() => {
-        if (socket === ws && peer) restart(peer)
-      })
+    ws.onmessage = (e) => {
+      queue = queue
+        .then(async () => {
+          if (socket === ws && !stopped && ws.readyState === WebSocket.OPEN) {
+            await receive(JSON.parse(e.data))
+          }
+        })
+        .catch(() => {
+          if (socket === ws && peer) restart(peer)
+        })
     }
-    ws.onclose = e => {
+    ws.onclose = (e) => {
       if (stopped) return
       reset()
       if (e.code >= 4000) {
@@ -159,7 +190,10 @@ export function connect(opts: Options) {
         return
       }
       status('Reconnecting to room…')
-      retryTimer = window.setTimeout(open, Math.min(10000, 700 * 2 ** retries++))
+      retryTimer = window.setTimeout(
+        open,
+        Math.min(10000, 700 * 2 ** retries++),
+      )
     }
   }
   open()

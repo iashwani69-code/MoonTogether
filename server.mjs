@@ -1,46 +1,75 @@
 // Single-process signaling. Never log messages, credentials, candidates or room IDs.
 import { createServer } from 'node:http'
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import {
+  createHash,
+  createHmac,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto'
 import { createReadStream, statSync } from 'node:fs'
 import { extname, resolve, sep } from 'node:path'
 import { WebSocketServer, WebSocket } from 'ws'
 
-const { PORT = '3000', ORIGIN, TURN_URL, TURN_SECRET, STUN_URL = 'stun:stun.l.google.com:19302' } = process.env
+const {
+  PORT = '3000',
+  ORIGIN,
+  TURN_URL,
+  TURN_SECRET,
+  STUN_URL = 'stun:stun.l.google.com:19302',
+} = process.env
 const HOUR = 3600000
 const RESERVE = 90000
 const root = resolve('dist')
 const mime = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
-  '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
-  '.json': 'application/json'
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json',
+  '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json',
 }
 const headers = {
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
   'Referrer-Policy': 'no-referrer',
-  'Permissions-Policy': 'microphone=(self), camera=(self), geolocation=(), display-capture=()',
+  'Permissions-Policy':
+    'microphone=(self), camera=(self), geolocation=(), display-capture=()',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Strict-Transport-Security': 'max-age=31536000',
   'Cross-Origin-Resource-Policy': 'same-origin',
-  'Cache-Control': 'no-store'
+  'Cache-Control': 'no-store',
 }
 const server = createServer((req, res) => {
-  const end = code => res.writeHead(code, headers).end()
-  if (!['GET','HEAD'].includes(req.method)) return end(405)
+  const end = (code) => res.writeHead(code, headers).end()
+  if (!['GET', 'HEAD'].includes(req.method)) return end(405)
   const path = req.url.split('?')[0]
   if (path === '/health') return end(204)
   const file = resolve(root, path === '/' ? 'index.html' : '.' + path)
   const type = mime[extname(file)]
-  if (!type || !file.startsWith(root + sep) || path.includes('\0')) return end(404)
+  if (!type || !file.startsWith(root + sep) || path.includes('\0'))
+    return end(404)
   const stat = statSync(file, { throwIfNoEntry: false })
   if (!stat?.isFile()) return end(404)
-  res.writeHead(200, { ...headers, 'Content-Type': type, 'Content-Length': stat.size })
+  res.writeHead(200, {
+    ...headers,
+    'Content-Type': type,
+    'Content-Length': stat.size,
+  })
   if (req.method === 'HEAD') return res.end()
-  createReadStream(file).on('error', () => res.destroy()).pipe(res)
+  createReadStream(file)
+    .on('error', () => res.destroy())
+    .pipe(res)
 })
 
-const wss = new WebSocketServer({ noServer: true, maxPayload: 65536, perMessageDeflate: false })
+const wss = new WebSocketServer({
+  noServer: true,
+  maxPayload: 65536,
+  perMessageDeflate: false,
+})
 const rooms = new Map()
 const attempts = new Map()
 function allow(map, key, max) {
@@ -55,18 +84,31 @@ function allow(map, key, max) {
 server.on('upgrade', (req, socket, head) => {
   socket.on('error', () => socket.destroy())
   const local = 'http://' + req.headers.host
-  const expected = ORIGIN || (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(local) ? local : 'https://' + req.headers.host)
-  if (req.url !== '/signal' || req.headers.origin !== expected ||
-      wss.clients.size >= 2000 || !allow(attempts, socket.remoteAddress, 120)) {
+  const expected =
+    ORIGIN ||
+    (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(local)
+      ? local
+      : 'https://' + req.headers.host)
+  if (
+    req.url !== '/signal' ||
+    req.headers.origin !== expected ||
+    wss.clients.size >= 2000 ||
+    !allow(attempts, socket.remoteAddress, 120)
+  ) {
     return socket.destroy()
   }
-  wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws))
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws))
 })
 function iceServers() {
   const servers = STUN_URL ? [{ urls: STUN_URL }] : []
   if (TURN_URL && TURN_SECRET) {
-    const username = Math.floor((Date.now() + 24 * HOUR) / 1000) + ':' + randomBytes(12).toString('hex')
-    const credential = createHmac('sha1', TURN_SECRET).update(username).digest('base64')
+    const username =
+      Math.floor((Date.now() + 24 * HOUR) / 1000) +
+      ':' +
+      randomBytes(12).toString('hex')
+    const credential = createHmac('sha1', TURN_SECRET)
+      .update(username)
+      .digest('base64')
     servers.push({ urls: TURN_URL.split(','), username, credential })
   }
   return servers
@@ -78,42 +120,69 @@ function send(ws, payload) {
 }
 function endRoom(room) {
   rooms.delete(room.key)
-  for (const slot of [room.host, room.guest]) slot?.ws?.close(4001, 'Room closed')
+  for (const slot of [room.host, room.guest])
+    slot?.ws?.close(4001, 'Room closed')
 }
-const digest = value => createHash('sha256').update(value).digest()
-const token = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+const digest = (value) => createHash('sha256').update(value).digest()
+const token = (value) =>
+  typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 function start(room) {
   if (!room.host.ws || !room.guest?.ws) return
   room.generation++
   for (const slot of [room.host, room.guest]) {
-    send(slot.ws, { type: 'start', generation: room.generation, iceServers: iceServers() })
+    send(slot.ws, {
+      type: 'start',
+      generation: room.generation,
+      iceServers: iceServers(),
+    })
   }
 }
-wss.on('connection', ws => {
+wss.on('connection', (ws) => {
   let room, role, other
   const rate = new Map()
   const timeout = setTimeout(() => ws.terminate(), 10000)
-  const deny = () => ws.close(4003, 'Invalid invitation or PIN, room unavailable or locked')
+  const deny = () =>
+    ws.close(4003, 'Invalid invitation or PIN, room unavailable or locked')
   ws.alive = true
-  ws.on('pong', () => { ws.alive = true })
+  ws.on('pong', () => {
+    ws.alive = true
+  })
   ws.on('error', () => ws.terminate())
   ws.on('message', (data, binary) => {
     if (ws.readyState !== WebSocket.OPEN) return
-    if (binary || !allow(rate, 'signal', 600)) return ws.close(4008, 'Signal limit reached')
+    if (binary || !allow(rate, 'signal', 600))
+      return ws.close(4008, 'Signal limit reached')
     let m
-    try { m = JSON.parse(data.toString()) } catch { return deny() }
+    try {
+      m = JSON.parse(data.toString())
+    } catch {
+      return deny()
+    }
     if (!m || typeof m.type !== 'string') return deny()
     if (!room) {
-      if (m.type !== 'join' || !token(m.token) || !token(m.resume) ||
-          typeof m.host !== 'boolean' || typeof m.pin !== 'string' ||
-          (m.pin && !/^\d{4,8}$/.test(m.pin))) return deny()
+      if (
+        m.type !== 'join' ||
+        !token(m.token) ||
+        !token(m.resume) ||
+        typeof m.host !== 'boolean' ||
+        typeof m.pin !== 'string' ||
+        (m.pin && !/^\d{4,8}$/.test(m.pin))
+      )
+        return deny()
       const key = m.host ? digest(m.token).toString('hex') : m.token
       const now = Date.now()
       const pin = digest(key + m.pin)
       let target = rooms.get(key)
       if (!target) {
         if (!m.host || rooms.size >= 1000) return deny()
-        target = { key, pin, created: now, locked: false, failures: new Map(), generation: 0 }
+        target = {
+          key,
+          pin,
+          created: now,
+          locked: false,
+          failures: new Map(),
+          generation: 0,
+        }
         rooms.set(key, target)
       }
       role = m.host ? 'host' : 'guest'
@@ -121,8 +190,14 @@ wss.on('connection', ws => {
       const slot = target[role]
       const resume = digest(m.resume)
       if (slot && !timingSafeEqual(slot.resume, resume)) return deny()
-      if (!m.host && !slot && (target.locked || now - target.created > 6 * HOUR ||
-          !allow(target.failures, 'pin', 5))) return deny()
+      if (
+        !m.host &&
+        !slot &&
+        (target.locked ||
+          now - target.created > 6 * HOUR ||
+          !allow(target.failures, 'pin', 5))
+      )
+        return deny()
       if (!timingSafeEqual(target.pin, pin)) return deny()
       clearTimeout(timeout)
       room = target
@@ -140,15 +215,34 @@ wss.on('connection', ws => {
         send(room.host.ws, { type: 'away' })
         ws.close(1000)
       }
-    } else if (m.type === 'lock' && role === 'host' && typeof m.value === 'boolean') {
+    } else if (
+      m.type === 'lock' &&
+      role === 'host' &&
+      typeof m.value === 'boolean'
+    ) {
       room.locked = m.value
     } else if (m.generation === room.generation) {
       if (m.type === 'restart' && allow(rate, 'restart', 10)) start(room)
-      if (m.type === 'ice' && typeof m.candidate?.candidate === 'string' && m.candidate.candidate.length < 4096) {
-        send(room[other]?.ws, { type: 'ice', generation: room.generation, candidate: m.candidate })
+      if (
+        m.type === 'ice' &&
+        typeof m.candidate?.candidate === 'string' &&
+        m.candidate.candidate.length < 4096
+      ) {
+        send(room[other]?.ws, {
+          type: 'ice',
+          generation: room.generation,
+          candidate: m.candidate,
+        })
       }
-      if (m.type === (role === 'host' ? 'offer' : 'answer') && typeof m.sdp === 'string') {
-        send(room[other]?.ws, { type: m.type, generation: room.generation, sdp: m.sdp })
+      if (
+        m.type === (role === 'host' ? 'offer' : 'answer') &&
+        typeof m.sdp === 'string'
+      ) {
+        send(room[other]?.ws, {
+          type: m.type,
+          generation: room.generation,
+          sdp: m.sdp,
+        })
       }
     }
   })
@@ -163,14 +257,18 @@ wss.on('connection', ws => {
 setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.alive) ws.terminate()
-    else { ws.alive = false; ws.ping() }
+    else {
+      ws.alive = false
+      ws.ping()
+    }
   }
 }, 20000).unref()
 setInterval(() => {
   const now = Date.now()
   for (const [ip, item] of attempts) if (item.until < now) attempts.delete(ip)
   for (const room of rooms.values()) {
-    if (room.host.expires <= now || now - room.created >= 24 * HOUR) endRoom(room)
+    if (room.host.expires <= now || now - room.created >= 24 * HOUR)
+      endRoom(room)
     else if (room.guest?.expires <= now) room.guest = undefined
   }
 }, 5000).unref()
