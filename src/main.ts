@@ -248,6 +248,9 @@ el('countdown').onclick = () => {
 }
 function disconnect() {
   generation++
+  clearInterval(countdown)
+  lastCorrection = 0
+  drift = NaN
   cleanup()
   cleanup = () => {}
   dc = undefined
@@ -274,10 +277,21 @@ el('entry').onsubmit = (e) => {
     token,
     host,
     pin,
-    status: (s) => (el('status').textContent = s),
+    status: (s) => {
+      el('status').textContent = s
+      if (!host && s.startsWith('Invalid invitation')) {
+        call.close()
+        el('room').hidden = true
+        el('home').hidden = false
+        input('pin').value = ''
+        input('pin').focus()
+        notice(s)
+      }
+    },
     disconnected: disconnect,
     track: call.track,
     ready(control, media, connection) {
+      if (!host) history.replaceState(null, '', location.pathname)
       dc = control
       pc = connection
       input('file').disabled = true
@@ -406,6 +420,9 @@ el('fullscreen').onclick = async () => {
 const clock = (t: number) =>
   new Date((t || 0) * 1000).toISOString().slice(11, 19)
 setInterval(() => {
+  for (const key of ['play', 'back', 'forward', 'seek']) {
+    el(key).disabled = !dc || !movie.readyState || (!host && solo)
+  }
   const duration = Number.isFinite(movie.duration) ? movie.duration : 0
   seek.max = String(duration)
   if (!seek.matches(':active')) seek.value = String(movie.currentTime)
@@ -456,7 +473,7 @@ setInterval(async () => {
   if (source && movie.duration)
     metrics['Mean file bitrate'] =
       ((source.size * 8) / movie.duration / 1e6).toFixed(2) + ' Mbps'
-  const stats = await pc?.getStats()
+  const stats = await pc?.getStats().catch(() => undefined)
   stats?.forEach((r) => {
     if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') {
       metrics.Path = [r.localCandidateId, r.remoteCandidateId].some(

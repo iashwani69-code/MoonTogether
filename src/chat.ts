@@ -33,6 +33,7 @@ export function chat(
     }
   }
   function float(text: string) {
+    if (el('effects').childElementCount >= 10) return
     const item = document.createElement('span')
     item.textContent = text
     el('effects').append(item)
@@ -118,8 +119,14 @@ export function chat(
     r.readAsDataURL(f)
     input('image').value = ''
   }
+  let received = 0, windowStart = 0
   return {
     receive(m: { id: string; type: string; text: string; first: boolean }) {
+      if (performance.now() - windowStart > 1000) {
+        received = 0
+        windowStart = performance.now()
+      }
+      if (++received > 60) return
       const { type, id, text } = m
       if (type === 'typing') {
         el('typing').textContent = 'Typing…'
