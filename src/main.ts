@@ -1,0 +1,189 @@
+import {connect,createToken,inviteToken} from './rtc'
+import {setupMedia} from './media'
+import {chat} from './chat'
+import {calls} from './calls'
+
+export function el<T extends HTMLElement=HTMLButtonElement>(id:string){return document.getElementById(id) as T}
+export const input=(id:string)=>el<HTMLInputElement>(id)
+let timer=0
+export function notice(s:string){
+ el('notice').textContent=s
+ clearTimeout(timer);timer=window.setTimeout(()=>el('notice').textContent='',6500)
+}
+const fragment=location.hash.slice(1)
+const host=!fragment, token=host?createToken():fragment
+const movie=el<HTMLVideoElement>('movie'), seek=input('seek')
+let dc:RTCDataChannel|undefined, pc:RTCPeerConnection|undefined
+let source:File|null=null, cleanup=()=>{}, generation=0
+let solo=false, playing=false,waiting=true, blocked=false, offset=0, drift=NaN
+let name='', peer='Partner', revision=0, applied=-1, lastPing=0
+const metrics:Record<string,string>={}
+function send(data:Record<string,unknown>){
+ if(dc?.readyState!=='open'||dc.bufferedAmount>512000)return false
+ dc.send(JSON.stringify(data));return true
+}
+const messages=chat(send,()=>peer), call=calls(send,movie)
+if(!host){
+ el('headline').textContent='Your movie date awaits.'
+ el('intro').textContent='Choose a nickname to watch together.'
+ el('create').textContent='Join room'
+ for(const id of ['share','file','lock'])el(id).hidden=true
+ input('hostOnly').disabled=true
+}
+function state(){
+ if(host)send({type:'state',revision:++revision,time:movie.currentTime,at:Date.now(),playing,paused:movie.paused,solo})
+}
+async function reconcile(){
+ if(!playing||waiting||blocked||!dc||movie.readyState<2){movie.pause();state();return}
+ try{await movie.play()}catch(e){
+ if((e as Error).name!=='AbortError'){notice('Tap play to enable playback on this device.');action('pause')}
+ }
+ state()
+}
+function action(op:string,time=movie.currentTime){
+ if(!dc||!Number.isFinite(movie.duration))return notice('Wait for both viewers and a playable movie.')
+ if(!host){if(solo)return notice('Playback is host controlled.');send({type:'action',op,time});return}
+ if(op==='seek'){movie.currentTime=Math.min(movie.duration,Math.max(0,time));waiting=true}
+ else playing=op==='play'
+ void reconcile()
+}
+function availability(ready:boolean){
+ if(host){if(blocked===!ready)return;blocked=!ready;void reconcile()}
+ else send({type:'buffer',ready})
+}
+movie.onwaiting=()=>availability(false)
+movie.oncanplay=()=>{if(host)availability(true)}
+movie.onended=()=>{if(host)action('pause')}
+movie.onerror=()=>{if(movie.error){notice('Playback failed. Try an H.264/AAC MP4 supported by both browsers.');availability(false)}}
+let buffered=false
+movie.addEventListener('moonbuffer',e=>{
+ const {ready,seconds,target}=(e as CustomEvent).detail
+ buffered=ready||(!movie.paused&&seconds>2)
+ el('ready').textContent=Math.floor(seconds)+' / '+Math.ceil(target)+' s'
+ availability(buffered&&movie.readyState>=2)
+})
+movie.onloadedmetadata=()=>{metrics.Resolution=movie.videoWidth+' × '+movie.videoHeight}
+function receive(raw:unknown){
+ if(typeof raw!=='string'||raw.length>32000)return
+ try{
+ const m=JSON.parse(raw)
+ switch(m.type){
+ case 'hello':peer=String(m.name).slice(0,32);el('status').textContent='With '+peer;break
+ case 'ping':send({type:'pong',sent:m.sent,at:Date.now()});break
+ case 'pong':if(m.sent===lastPing){
+ const latency=Date.now()-lastPing;offset=m.at-Date.now()+latency/2;metrics['Round trip']=latency+' ms'}break
+ case 'action':if(host&&!solo&&['play','pause','seek'].includes(m.op)&&Number.isFinite(m.time))action(m.op,m.time);break
+ case 'buffer':if(host&&typeof m.ready==='boolean'&&waiting===m.ready){
+ waiting=!m.ready;el('ready').textContent=waiting?'Buffering…':'Ready';void reconcile()}break
+ case 'state':{
+ if(host||!Number.isFinite(m.time)||!Number.isFinite(m.at)||m.revision<=applied)return
+ applied=m.revision;solo=!!m.solo;input('hostOnly').checked=solo;playing=!!m.playing
+ if(!movie.readyState)break
+ const target=m.time+(m.paused?0:Math.min(2,Math.max(0,(Date.now()+offset-m.at)/1000)))
+ drift=target-movie.currentTime
+ if(Math.abs(drift)>(m.paused?.06:.32))movie.currentTime=target
+ movie.playbackRate=Math.abs(drift)>.045&&!m.paused?1+Math.sign(drift)*.04:1
+ if(m.paused||!buffered)movie.pause()
+ else if(movie.paused)void movie.play().catch(()=>{notice('Tap play to allow playback.');action('pause')})
+ break}
+ case 'call':call.receive(m);break
+ case 'count':count(m.at-offset);break
+ default:messages.receive(m)
+ }
+ }catch{/* Ignore malformed peer data. */}
+}
+let countdown=0
+function count(at:number){
+ clearInterval(countdown)
+ countdown=window.setInterval(()=>{
+ const left=Math.ceil((at-Date.now())/1000)
+ if(!Number.isFinite(left)||left<=0||left>6){clearInterval(countdown);if(host&&left===0)action('play');return}
+ notice('Movie starts in '+left+'…')
+ },150)
+}
+el('countdown').onclick=()=>{if(!dc)return notice('Invite your partner first.')
+ if(!host)return notice('The host can start a countdown.')
+ const at=Date.now()+5000;send({type:'count',at});count(at)}
+function disconnect(){
+ generation++;cleanup();cleanup=()=>{};dc=undefined;pc=undefined;waiting=true;playing=false;buffered=false;movie.pause();applied=-1;call.disconnect()
+}
+let session:ReturnType<typeof connect>
+el('entry').onsubmit=e=>{
+ e.preventDefault()
+ if(!/^[a-f0-9]{64}$/.test(token))return notice('Invalid invitation.')
+ const pin=input('pin').value
+ if(pin&&!/^\d{4,8}$/.test(pin))return notice('Use 4 to 8 digits for the PIN.')
+ name=input('nickname').value.trim().slice(0,32)
+ if(!name)return notice('Enter your nickname.')
+ el('home').hidden=true;el('room').hidden=false
+ session=connect({token,host,pin,status:s=>el('status').textContent=s,disconnected:disconnect,track:call.track,
+ ready(control,media,connection){
+ dc=control;pc=connection;call.attach(connection);control.onmessage=e=>receive(e.data)
+ send({type:'hello',name})
+ const id=++generation
+ setupMedia(media,movie,source,Number(input('buffer').value),m=>Object.assign(metrics,m),notice)
+ .then(stop=>{if(id!==generation)stop();else cleanup=stop}).catch(()=>notice('Cannot start streaming. Check service worker permissions.'))
+ }})
+}
+input('file').onchange=async()=>{
+ const f=input('file').files?.[0];if(!f)return
+ if(!f.size||f.size>10*1024**3||!/\.(mov|mp4|mkv|webm|m4v)$/i.test(f.name))return notice('Select an MP4, MOV, MKV or WebM up to 10 GiB.')
+ const bytes=new Uint8Array(await f.slice(0,32).arrayBuffer())
+ if(!(bytes[0]===26&&bytes[1]===69&&bytes[2]===223&&bytes[3]===163)&&!['ftyp','moov','mdat','wide'].includes(String.fromCharCode(...bytes.slice(4,8))))return notice('Unrecognized video container.')
+ if(dc)return notice('Choose the movie before inviting. Leave to start another room.')
+ if(source)URL.revokeObjectURL(movie.src)
+ source=f;movie.dataset.local='true';movie.src=URL.createObjectURL(f);movie.load()
+ el('ready').textContent='Checking movie…'
+ movie.onloadeddata=()=>el('ready').textContent='Movie ready'
+}
+el('share').onclick=async()=>{
+ if(!source||movie.readyState<1)return notice('Select a playable movie first.')
+ const url=location.origin+location.pathname+'#'+await inviteToken(token)
+ try{if(navigator.share)await navigator.share({url,title:'MoonTogether'})
+ else {await navigator.clipboard.writeText(url);notice('Private invitation copied.')}}
+ catch(e){if((e as Error).name!=='AbortError')prompt('Copy private invitation',url)}
+}
+el('leave').onclick=()=>{session?.close();location.replace(location.pathname);if(host)location.reload()}
+window.addEventListener('pagehide',()=>{session?.close();call.close();disconnect();if(source)URL.revokeObjectURL(movie.src)})
+el('lock').onclick=()=>session.lock(toggle('lock'))
+export function toggle(id:string){const b=el(id),next=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',String(next));return next}
+input('hostOnly').onchange=()=>{solo=input('hostOnly').checked;state()}
+el('play').onclick=()=>{
+ if(!host&&movie.paused&&!solo&&movie.readyState>=2)void movie.play().then(()=>{if(!playing)movie.pause()}).catch(()=>{})
+ action(playing?'pause':'play')
+}
+el('back').onclick=()=>action('seek',movie.currentTime-10)
+el('forward').onclick=()=>action('seek',movie.currentTime+10)
+seek.onchange=()=>action('seek',+seek.value)
+el('theater').onclick=()=>el('room').classList.toggle('theater',toggle('theater'))
+el('fullscreen').onclick=async()=>{
+ try{if(document.fullscreenElement)await document.exitFullscreen()
+ else if(movie.requestFullscreen)await movie.requestFullscreen()
+ else (movie as HTMLVideoElement&{webkitEnterFullscreen():void}).webkitEnterFullscreen()}
+ catch{notice('Use theater mode on this browser.')}}
+const clock=(t:number)=>new Date((t||0)*1000).toISOString().slice(11,19)
+setInterval(()=>{
+ const duration=Number.isFinite(movie.duration)?movie.duration:0
+ seek.max=String(duration);if(!seek.matches(':active'))seek.value=String(movie.currentTime)
+ el('time').textContent=clock(movie.currentTime)+' / '+clock(duration)
+ el('play').setAttribute('aria-pressed',String(playing));el('play').textContent=el('play').ariaLabel=playing?'Pause':'Play'
+ if(dc){state();if(!host)availability(buffered&&movie.readyState>=2)}
+},500)
+let frames=0,prev=performance.now()
+setInterval(async()=>{
+ if(dc){lastPing=Date.now();send({type:'ping',sent:lastPing})}
+ const q=movie.getVideoPlaybackQuality?.(),now=performance.now()
+ if(q){metrics['Playback FPS']=((q.totalVideoFrames-frames)*1000/(now-prev)).toFixed(1);frames=q.totalVideoFrames;prev=now;metrics.Dropped=String(q.droppedVideoFrames)}
+ metrics.Drift=Number.isFinite(drift)?Math.round(drift*1000)+' ms':'Guest only'
+ metrics['Source FPS']='Unavailable'
+ metrics.Quality='Original bytes'
+ if(source&&movie.duration)metrics['Mean file bitrate']=(source.size*8/movie.duration/1e6).toFixed(2)+' Mbps'
+ const stats=await pc?.getStats()
+ stats?.forEach(r=>{
+ if(r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded'){
+ metrics.Path=[r.localCandidateId,r.remoteCandidateId].some(id=>stats.get(id)?.candidateType==='relay')?'Relay':'Direct'
+ call.adapt(r.availableOutgoingBitrate)}
+ if(r.type==='inbound-rtp')metrics[r.kind+' packets lost']=String(r.packetsLost)
+ })
+ el('stats').innerText=Object.entries(metrics).map(([k,v])=>k+' · '+v).join('\n')
+},2000)
