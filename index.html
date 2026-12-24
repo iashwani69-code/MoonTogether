@@ -694,23 +694,30 @@
 </div>
 </main>
 <main id="room" hidden>
-<header><strong><img width="32" height="32" src="./logo.svg" alt="">MoonTogether</strong><span id="status" role="status">Connecting…</span>
-<button id="share">Invite</button><button id="lock">Lock</button><button id="leave">Leave</button></header>
+<header><strong><img width="32" height="32" src="./logo.svg" alt="">MoonTogether</strong><span id="status" dir="auto" role="status">Connecting…</span>
+<button id="share" title="Invite your partner"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V2m-5 5 5-5 5 5M4 11v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9"/></svg>Invite</button><button id="lock" aria-pressed="false" title="Lock room to new guests"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#padlock"/></svg>Lock</button><button id="leave">Leave</button></header>
 <div class="layout"><section class="screen" aria-label="Watch together">
 <div id="stage">
-<video id="movie" playsinline preload="auto"></video>
+<video id="movie" aria-label="Shared movie" playsinline preload="auto"></video>
+<div class="empty">
+<img src="./logo.svg" width="54" height="54" alt="">
+<b>Pick a movie for two</b>
+<span>Stream a local video directly to your partner.</span>
+<label for="file"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7q0-2 2-2h5l2 2h7q2 0 2 2v8q0 2-2 2H5q-2 0-2-2ZM3 10h18"/></svg>Choose movie</label>
+<small>MP4, MOV, MKV or WebM · Up to 10 GB</small>
+</div>
 <div id="effects" aria-hidden="true"></div>
-<div id="float" hidden><video id="remote" playsinline autoplay></video><video id="local" playsinline muted autoplay></video></div>
+<div id="float" hidden><video id="remote" aria-label="Partner camera" playsinline autoplay></video><video id="local" aria-label="Your camera" playsinline muted autoplay></video></div>
 </div>
 <div class="tools">
 <div class="row"><input aria-label="Seek" id="seek" type="range" value="0" min="0" max="0" step=".1"><span id="time">0:00</span></div>
-<div class="row">
-<button id="back" aria-label="Rewind">↶</button><button id="play">Play</button><button id="forward" aria-label="Fast forward">↷</button>
-<label>Movie <input type="range" id="volume" value="1" min="0" max="1" step=".01"></label>
-<button id="theater">Theater</button><button id="fullscreen" aria-label="Fullscreen">⛶</button>
+<div class="row transport" role="group" aria-label="Movie controls">
+<button id="back" title="Rewind 10 seconds" aria-label="Rewind 10 seconds"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.5 8.5 0 1 1 1.7 8"/></svg><span>10</span></button><button id="play">Play</button><button id="forward" title="Fast forward 10 seconds" aria-label="Fast forward 10 seconds"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 4v6h-6M20 10a8.5 8.5 0 1 0-1.7 8"/></svg><span>10</span></button>
+<label class="movieVolume" title="Movie volume"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3ZM16 8q4 4 0 8M19 5q7 7 0 14"/></svg><input aria-label="Movie volume" type="range" id="volume" value="1" min="0" max="1" step=".01"></label>
+<button id="theater" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 5h20v14H2Zm0 4h20M2 15h20"/></svg>Theater</button><button id="fullscreen" title="Fullscreen" aria-label="Fullscreen"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
 </div>
-<div class="row"><input type="file" id="file" aria-label="Select a movie" accept=".mp4,.mkv,.webm,.mov,.m4v"><span id="ready" role="status">Select a movie</span></div>
-<div class="row"><button id="mic">Mic</button><button id="cam">Camera</button><button id="flip">Flip</button><button id="pip" title="Picture in picture">PiP</button><button id="chatToggle">Chat</button></div>
+<div class="row source"><input type="file" id="file" aria-label="Select a movie" accept=".mp4,.mkv,.webm,.mov,.m4v"><span id="ready" role="status">Select a movie</span></div>
+<div class="row contacts" role="group" aria-label="Call and chat"><button id="mic" title="Toggle microphone" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6a3 3 0 0 1 6 0v5a3 3 0 1 1-6 0ZM5 11a7 7 0 1 0 14 0m-7 7v4m-3 0h6"/></svg>Mic</button><button id="cam" title="Toggle camera" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h9q2 0 2 2v8q0 2-2 2H4q-2 0-2-2V8q0-2 2-2ZM15 10l7-4v12l-7-4"/></svg>Camera</button><button id="flip" title="Switch camera" aria-label="Switch camera"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h17l-4-4m5 12H4l4 4"/></svg></button><button id="pip" title="Partner picture in picture" aria-label="Partner picture in picture"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4h20v16H2ZM11 11h8v6h-8Z"/></svg></button><button id="chatToggle" aria-controls="chat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16q2 0 2 2v10q0 2-2 2H9l-6 4V6q0-2 1-2Z"/></svg>Chat</button></div>
 <details><summary>Viewing settings</summary>
 <div class="row"><label>Call volume <input type="range" id="callVolume" value="1" min="0" max="1" step=".01"></label>
 <label><input type="checkbox" id="duck">Lower movie during calls</label>
@@ -719,11 +726,11 @@
 <label hidden>Audio <select id="audioTrack"></select></label><label>Subtitles <select id="captions"><option>Off</option></select></label><label>Local VTT <input type="file" id="sidecar" accept=".vtt"></label>
 <button id="countdown">Countdown</button></div></details>
 <details><summary>Playback &amp; connection stats</summary><div id="stats"></div></details></div></section>
-<aside id="chat"><button id="closeChat" aria-label="Close chat">×</button><strong>Chat <svg viewBox="0 0 24 24"><use href="#heart"/></svg></strong>
-<div id="messages" role="log"></div>
+<aside id="chat" aria-label="Chat"><button id="closeChat" aria-label="Close chat">×</button><strong>Chat <svg viewBox="0 0 24 24"><use href="#heart"/></svg></strong>
+<div id="messages" role="log" tabindex="0" aria-label="Messages"></div>
 <span id="typing" role="status"></span>
-<div class="row" aria-label="Quick reactions">
-<button data-emoji="❤️">❤️</button><button data-emoji="😂">😂</button><button data-emoji="🥹">🥹</button><button data-emoji="😮">😮</button><button data-emoji="🍿">🍿</button></div>
+<div class="row" role="group" aria-label="Quick reactions">
+<button data-emoji="❤️" aria-label="Heart reaction">❤️</button><button data-emoji="😂" aria-label="Laugh reaction">😂</button><button data-emoji="🥹" aria-label="Touched reaction">🥹</button><button data-emoji="😮" aria-label="Surprised reaction">😮</button><button data-emoji="🍿" aria-label="Popcorn reaction">🍿</button></div>
 <form id="compose"><label title="Share image or GIF">＋<input type="file" id="image" aria-label="Share image or GIF" accept="image/png,image/jpeg,image/gif,image/webp"></label>
 <input id="message" aria-label="Message" autocomplete="off" maxlength="1000" placeholder="Say something…"><button id="send">Send</button></form></aside>
 </div></main>
