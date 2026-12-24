@@ -59,6 +59,14 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
     g = await b.newPage({ viewport: { width: 390, height: 844 } })
   for (const p of [h, g]) {
     p.setDefaultTimeout(45000)
+    await p.addInitScript(() => {
+      window.RTCPeerConnection = class extends RTCPeerConnection {
+        constructor(config) {
+          super(config)
+          window.testConnection = this
+        }
+      }
+    })
     p.on('pageerror', (e) => console.error(e.message))
     p.on('console', (m) => {
       if (m.type() === 'error') console.log(m.text().split('#')[0])
@@ -74,7 +82,21 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
       break
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
-  await h.goto(url, { waitUntil: 'domcontentloaded' })
+  if (process.env.OUTAGE)
+    await h.addInitScript(() => {
+      // Delay the sender's file reads without mocking WebRTC or the decoder.
+      const read = Blob.prototype.arrayBuffer
+      Blob.prototype.arrayBuffer = async function () {
+        if (this.size > 32000) {
+          const delay = Math.max(0, (window.resumeAt || 0) - performance.now())
+          await new Promise((resolve) =>
+            setTimeout(resolve, delay + 430 + Math.random() * 150),
+          )
+        }
+        return read.call(this)
+      }
+    })
+  await h.goto(url)
   await h.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   if (!process.env.SOURCE && !sparse)
     await h.screenshot({ path: 'docs/home.png' })
@@ -134,21 +156,100 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
       await p.click('#cam')
       await p.click('#mic')
     }
-    for (const viewer of [g,h]) await viewer.waitForFunction(() =>
-      remote.videoWidth > 0 && remote.srcObject.getAudioTracks().some(t=>!t.muted))
-    await g.setInputFiles('#image', {
-      name: 'heart.gif',
-      mimeType: 'image/gif',
-      buffer: Buffer.from(
-        'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
-        'base64',
-      ),
+    for (const viewer of [g, h])
+      await viewer.waitForFunction(
+        () =>
+          remote.videoWidth > 0 &&
+          remote.srcObject.getAudioTracks().some((t) => !t.muted),
+      )
+    const gif = execFileSync('ffmpeg', [
+      '-loglevel',
+      'error',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=96x64:rate=5',
+      '-t',
+      '1',
+      '-f',
+      'gif',
+      'pipe:1',
+    ])
+    const meme = await g.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 256
+      canvas.height = 96
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#241730'
+      ctx.fillRect(0, 0, 256, 96)
+      ctx.font = 'bold 19px sans-serif'
+      ctx.fillStyle = '#ffbad0'
+      ctx.fillText('One more episode?', 16, 38)
+      ctx.fillText('It’s only 3 AM.', 16, 66)
+      return canvas.toDataURL().split(',')[1]
     })
-    await h.waitForFunction(
-      () => document.querySelector('#messages img')?.naturalWidth === 1,
-    )
+    async function social() {
+      await g.setInputFiles('#image', {
+        name: 'motion.gif',
+        mimeType: 'image/gif',
+        buffer: gif,
+      })
+      await h.waitForFunction(
+        () => document.querySelector('#messages img')?.naturalWidth === 96,
+      )
+      await g.setInputFiles('#image', {
+        name: 'meme.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from(meme, 'base64'),
+      })
+      await h.waitForFunction(
+        () =>
+          document.querySelectorAll('#messages img')[1]?.naturalWidth === 256,
+      )
+      await h
+        .locator('#messages button[aria-label="Love message"]')
+        .first()
+        .click()
+      await g.waitForFunction(() =>
+        document.querySelector('#messages').textContent.includes('♥'),
+      )
+      await h.locator('#messages button[aria-label="Reply"]').first().click()
+      await h.fill('#message', 'Movie night!')
+      await h.click('#send')
+      await g.waitForFunction(() =>
+        document
+          .querySelector('#messages')
+          .textContent.includes('Movie night!'),
+      )
+      await g.locator('[data-emoji]').first().click()
+      await h.waitForSelector('#effects span')
+    }
     await g.locator('[data-emoji]').first().click()
     await h.waitForSelector('#effects span')
+    await h.evaluate(() => {
+      volume.value = '0.25'
+      volume.dispatchEvent(new Event('input'))
+      callVolume.value = '0.75'
+      callVolume.dispatchEvent(new Event('input'))
+    })
+    assert.deepEqual(
+      await h.evaluate(() => [movie.volume, remote.volume]),
+      [0.25, 0.75],
+    )
+    assert.deepEqual(
+      await g.evaluate(() => [movie.volume, remote.volume]),
+      [1, 1],
+    )
+    await h.click('#fullscreen')
+    await h.waitForFunction(() => document.fullscreenElement === movie)
+    await h.evaluate(() => document.exitFullscreen())
+    const tile = h.locator('#float')
+    const pos = await tile.boundingBox()
+    await h.mouse.move(pos.x + 15, pos.y + 15)
+    await h.mouse.down()
+    await h.mouse.move(pos.x - 35, pos.y + 60, { steps: 4 })
+    await h.mouse.up()
+    assert.ok((await tile.boundingBox()).x < pos.x)
     await h.click('#theater')
     await h.waitForSelector('#room.theater')
     await h.click('#theater')
@@ -157,16 +258,65 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
         window.stalls = []
         window.stallMs = 0
         movie.addEventListener('playing', () => {
-          if (window.waitingAt) window.stallMs += performance.now()-window.waitingAt
+          if (window.waitingAt)
+            window.stallMs += performance.now() - window.waitingAt
           window.waitingAt = 0
         })
         movie.addEventListener('waiting', () => {
-          if (movie.currentTime > 0) {stalls.push(performance.now()); window.waitingAt ||= performance.now()}
+          if (movie.currentTime > 0) {
+            stalls.push(performance.now())
+            window.waitingAt ||= performance.now()
+          }
         })
+      })
+    const cdp = await b.newBrowserCDPSession()
+    const cpu = async () =>
+      (await cdp.send('SystemInfo.getProcessInfo')).processInfo.reduce(
+        (sum, p) => sum + p.cpuTime,
+        0,
+      )
+    const before = await cpu(),
+      begin = Date.now()
+    for (const viewer of [g, h])
+      await viewer.evaluate(() => {
+        window.decodeTimes = []
+        window.videoDelays = []
+        function sample(now, meta) {
+          if (Number.isFinite(meta.processingDuration))
+            decodeTimes.push(meta.processingDuration * 1000)
+          if (decodeTimes.length < 200) movie.requestVideoFrameCallback(sample)
+        }
+        function callFrame(now, meta) {
+          if (Number.isFinite(meta.captureTime))
+            videoDelays.push(now - meta.captureTime)
+          if (videoDelays.length < 100)
+            remote.requestVideoFrameCallback(callFrame)
+        }
+        movie.requestVideoFrameCallback(sample)
+        remote.requestVideoFrameCallback(callFrame)
       })
     await g.click('#play')
     await h.waitForFunction(() => movie.currentTime > 1)
     await g.waitForFunction(() => movie.currentTime > 1)
+    if (!process.env.SOURCE || process.env.SOCIAL) await social()
+    if (process.env.OUTAGE) {
+      const freeze = Date.now()
+      await h.evaluate(() => {
+        window.resumeAt = performance.now() + 8000
+      })
+      await g.evaluate(() => {
+        const scrub = document.querySelector('#seek')
+        scrub.value = '62'
+        scrub.dispatchEvent(new Event('change'))
+      })
+      await h.waitForFunction(() => movie.currentTime >= 62 && movie.paused)
+      await g.waitForFunction(() => movie.paused)
+      await new Promise((resolve) => setTimeout(resolve, 3000))
+      for (const p of [h, g]) assert.ok(await p.evaluate(() => movie.paused))
+      await g.waitForFunction(() => movie.currentTime > 63 && !movie.paused)
+      await h.waitForFunction(() => movie.currentTime > 63 && !movie.paused)
+      console.log('recovered both after ms', Date.now() - freeze)
+    }
     if (!process.env.SOURCE && !sparse)
       await h.screenshot({ path: 'docs/room.png' })
     for (let i = 0; i < Number(process.env.SAMPLES || 5); i++) {
@@ -176,18 +326,78 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
           p.evaluate(() => ({
             time: movie.currentTime,
             dropped: movie.getVideoPlaybackQuality().droppedVideoFrames,
-            stalls: stalls.length, stallMs: Math.round(window.stallMs),
+            stalls: stalls.length,
+            stallMs: Math.round(window.stallMs),
             heap: performance.memory?.usedJSHeapSize,
           })),
         ),
       )
       console.log('sample', JSON.stringify(sample))
     }
+    console.log(
+      'browser CPU cores',
+      ((((await cpu()) - before) * 1000) / (Date.now() - begin)).toFixed(2),
+    )
+    for (const p of [g, h])
+      console.log(
+        'profile',
+        JSON.stringify(
+          await p.evaluate(async () => {
+            const median = (a) =>
+              a.sort((a, b) => a - b)[Math.floor(a.length / 2)] ?? null
+            const r = {
+              decodeMs: median(decodeTimes),
+              callVideoMs: median(videoDelays),
+            }
+            for (const s of (await testConnection.getStats()).values()) {
+              if (s.type === 'remote-inbound-rtp' && s.roundTripTime != null)
+                r[s.kind + 'RttMs'] = 1000 * s.roundTripTime
+              if (s.type === 'inbound-rtp' && s.jitterBufferEmittedCount)
+                r[s.kind + 'JitterBufferMs'] =
+                  (s.jitterBufferDelay * 1000) / s.jitterBufferEmittedCount
+            }
+            return r
+          }),
+        ),
+      )
     await inspect()
-    for (const viewer of [g,h]) assert.ok(await viewer.evaluate(()=>remote.videoWidth>0 && remote.srcObject.getAudioTracks().some(t=>!t.muted)))
+    for (const viewer of [g, h])
+      assert.ok(
+        await viewer.evaluate(
+          () =>
+            remote.videoWidth > 0 &&
+            remote.srcObject.getAudioTracks().some((t) => !t.muted),
+        ),
+      )
     await h.click('#play')
     await g.waitForFunction(() => movie.paused)
     await h.locator('summary').first().click()
+    if (!process.env.SOURCE) {
+      await h.check('#duck')
+      await h.waitForFunction(() => movie.volume < 0.25)
+      await h.uncheck('#duck')
+      await h.selectOption('#buffer', '60')
+      await g.waitForFunction(
+        () => document.querySelector('#buffer').value === '60',
+      )
+      await h.setInputFiles('#sidecar', {
+        name: 'caption.vtt',
+        mimeType: 'text/vtt',
+        buffer: Buffer.from(
+          'WEBVTT\n\n00:00:00.000 --> 00:00:19.000\nMoonTogether\n',
+        ),
+      })
+      await h.waitForFunction(() => movie.textTracks[0]?.cues?.length === 1)
+      await h.selectOption('#captions', '-1')
+      await h.click('#lock')
+      await h.click('#lock')
+      await g.click('#closeChat')
+      await g.click('#chatToggle')
+      await g.click('#flip')
+      await g.waitForFunction(() =>
+        local.srcObject.getVideoTracks().some((t) => t.readyState === 'live'),
+      )
+    }
     await h.check('#hostOnly')
     await g.waitForFunction(() => document.querySelector('#forward').disabled)
     await h.uncheck('#hostOnly')
@@ -209,6 +419,14 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
         document.querySelector('#status').textContent.includes('Luna'),
     )
     await g.waitForFunction(() => movie.currentTime > 12)
+    if (!process.env.SOURCE) {
+      await g.click('#leave')
+      await h.waitForFunction(() =>
+        document.querySelector('#lock').getAttribute('aria-pressed') === 'true' &&
+        local.srcObject === null &&
+        document.querySelector('#mic').getAttribute('aria-pressed') === 'false'
+      )
+    }
   } catch (e) {
     await inspect()
     throw e
