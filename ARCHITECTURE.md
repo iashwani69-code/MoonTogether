@@ -1,0 +1,9 @@
+# Architecture
+
+- Vite bundles strict TypeScript. The Node process serves static assets and runs a same-origin WebSocket upgrade handler. Rooms and reservation timers are in memory. Restarting the process loses the registry. Horizontal scaling needs shared coordination.
+- The host generates a 256-bit secret. Its SHA-256 digest is the guest capability in the URL fragment. Signaling takes place after the form submission. The server sees the invitation, PIN and connection metadata. It must be trusted.
+- Each peer has one RTCPeerConnection with audio/video transceivers and two ordered reliable SCTP channels. Controls and social messages share one channel. Movie bytes use the other. Both channels and calls share the available network.
+- The host serializes controls and sends versioned time snapshots every 500 ms. The guest estimates clock offset by ping, corrects small errors through playback rate and seeks for larger corrections. Buffering suspends playback. Reconnection creates new channels, refetches ranges and uses host time.
+- The guest service worker answers single-range requests for a random tab-scoped stream using a MessagePort. The tab requests 256 KiB blocks, up to eight pending, with demand ahead of prefetch. Each SHA-256 digest is checked after reassembly of 16 KiB frames. Integrity checks detect corruption. They cannot authenticate content against a dishonest sender.
+- The cache evicts oldest entries after 24 MiB on touch devices or 64 MiB otherwise. Native decoding, incoming frames, chat and browser queues use additional memory. Prefetch uses average bitrate, native buffered time and contiguous cached blocks. It is an estimate, especially for variable bitrate media. No IndexedDB movie copies. Storage quota is informational.
+- Movie delivery uses native codecs and byte ranges, with no remuxer, media upload or server transcoder. Native audio/text tracks are selectable when exposed. Sidecar WebVTT is local to the viewer.
