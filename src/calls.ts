@@ -15,6 +15,17 @@ export function calls(
   // Empty streams can prevent window.load from firing in Chromium.
   let epoch = 0
   let constrained: MediaStreamTrack | undefined
+  // Reserve CPU for high-resolution decoding before the first dropped-frame sample.
+  const limited = () =>
+    navigator.hardwareConcurrency <= 4 && movie.videoHeight >= 1440
+  function capture(low: boolean): MediaTrackConstraints {
+    return {
+      width: { ideal: low ? 320 : 1280 },
+      height: { ideal: low ? 180 : 720 },
+      frameRate: { ideal: low ? 12 : 24, max: low ? 15 : 30 },
+      facingMode: front ? 'user' : 'environment',
+    }
+  }
   const sender = (kind: string) =>
     pc?.getTransceivers().find((t) => t.receiver.track.kind === kind)?.sender
   function show() {
@@ -52,14 +63,7 @@ export function calls(
                   autoGainControl: true,
                 },
               }
-            : {
-                video: {
-                  width: { ideal: 1280 },
-                  height: { ideal: 720 },
-                  frameRate: { ideal: 24, max: 30 },
-                  facingMode: front ? 'user' : 'environment',
-                },
-              },
+            : { video: capture(limited()) },
         )
         const track = s.getTracks()[0]
         if (request !== epoch) {
@@ -163,6 +167,18 @@ export function calls(
       inbound = new MediaStream()
       show()
     },
+    cameraInfo() {
+      const settings = stream.getVideoTracks()[0]?.getSettings()
+      if (!settings) return 'Off'
+      return settings.width && settings.height
+        ? settings.width +
+            ' × ' +
+            settings.height +
+            (settings.frameRate
+              ? ' · ' + Math.round(settings.frameRate) + ' FPS'
+              : '')
+        : 'On'
+    },
     close() {
       epoch++
       stream.getTracks().forEach((t) => {
@@ -180,22 +196,15 @@ export function calls(
       if (overloaded || rate < 1500000) reducedUntil = performance.now() + 15000
       // Adapt camera *capture* as well as RTP. Scaling only after capture
       // keeps the high-resolution preview and sensor running under load.
-      const low = performance.now() < reducedUntil
+      const low = limited() || performance.now() < reducedUntil
       const camera = tx.track
       if (low !== (constrained === camera)) {
         constrained = low ? camera : undefined
-        void camera
-          .applyConstraints({
-            width: { ideal: low ? 320 : 1280 },
-            height: { ideal: low ? 180 : 720 },
-            frameRate: { ideal: low ? 12 : 24, max: low ? 15 : 30 },
-            facingMode: front ? 'user' : 'environment',
-          })
-          .catch(() => {})
+        void camera.applyConstraints(capture(low)).catch(() => {})
       }
       const params = tx.getParameters(),
         encoding = params.encodings[0]
-      const cap = performance.now() < reducedUntil ? 150000 : 1200000
+      const cap = low ? 150000 : 1200000
       if (encoding && encoding.maxBitrate !== cap) {
         encoding.maxBitrate = cap
         encoding.maxFramerate = cap < 200000 ? 12 : 24

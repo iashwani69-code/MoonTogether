@@ -488,6 +488,7 @@ setInterval(async () => {
     ? Math.round(drift * 1000) + ' ms'
     : 'Guest only'
   metrics['Source FPS'] = 'Unavailable'
+  metrics['Camera capture'] = call.cameraInfo()
   if (!metrics.Quality && source) metrics.Quality = 'Local original'
   if (source && movie.duration)
     metrics['Mean file bitrate'] =
