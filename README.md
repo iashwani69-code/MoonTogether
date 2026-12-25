@@ -7,7 +7,7 @@
 [![Verify](https://github.com/iashwani69-code/MoonTogether/actions/workflows/verify.yml/badge.svg)](https://github.com/iashwani69-code/MoonTogether/actions/workflows/verify.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-d990bc)](LICENSE)
 
-**Pre-release · self-hosted.** No public deployment has been verified. Read the [acceptance matrix](ACCEPTANCE.md), [test report](TEST_REPORT.md) and [limitations](LIMITATIONS.md) before relying on it.
+**Pre-release · Cloudflare.** The public landing page exists; full live room/media acceptance is pending. Read the [acceptance matrix](ACCEPTANCE.md), [test report](TEST_REPORT.md) and [limitations](LIMITATIONS.md) before relying on it.
 
 ![MoonTogether landing page](docs/home.png)
 
@@ -37,11 +37,14 @@ Open http://localhost:3000 in two browser contexts. Localhost is a secure contex
 
 ## Deploy
 
-Use one persistent Node instance behind a TLS proxy that forwards WebSocket upgrades to /signal. Set ORIGIN to the exact HTTPS frontend origin without a trailing slash. Set PORT if required. GET /health returns 204. Keep secrets in the host's runtime settings.
+Cloudflare Workers with Static Assets is the production target. Connect only this repository to the existing `moontogether` Worker. Keep the Workers plan **Free**. The configured build/deploy commands are `npm run build` and `npx wrangler deploy`. The `wrangler.jsonc` file adds a SQLite-backed Durable Object for each hashed room, hibernating WebSockets, `/signal`, and `/health` (204). Commit the configuration before building; do not replace the Worker manually with a static-only deployment.
 
-- **Render** — import render.yaml as a Blueprint on the free plan where available. The server defaults to RENDER_EXTERNAL_URL. Set ORIGIN explicitly if using a different frontend origin. Free instances may sleep. Enable continuous deployment after tests by adding the Render deploy hook as the GitHub production environment secret DEPLOY_HOOK and setting repository variable ENABLE_DEPLOY to true. Manual deploys also work.
-- **Vercel frontend** — build with npm run build and serve dist. Set VITE_SIGNAL_URL before building to the separate wss endpoint ending in /signal. Configure the Node service's ORIGIN accordingly. Mirror server.mjs security headers on the static host, adding that exact WebSocket origin to connect-src. Never include relay secrets in a VITE variable.
-- **NAT traversal** — default STUN is stun:stun.l.google.com:19302. Configure STUN_URL to replace it. Set TURN_URL (comma-separated) and TURN_SECRET for a coturn server with REST credentials. Restrict private destination addresses, bandwidth and allocations on the relay. Relay traffic can be expensive.
+The free address is [MoonTogether](https://moontogether.akshaynagar.workers.dev/). Before deploying, verify the PR checks, confirm that the account stays on Free, and do not enable paid relay or billing products. No credentials or movie files belong in the repository or the static asset upload.
+
+- **Local fallback** — `npm start` is retained for developer testing with Node.js, not production hosting.
+- **NAT traversal** — the Worker defaults to Cloudflare's free STUN service. It does not provide an internet relay by default. A TURN relay can only be added when its no-spend cap has been verified; the optional explicit `ENABLE_VERIFIED_FREE_TURN` gate is off by default. Direct peer connection can fail across carrier NAT or restricted networks.
+- **Tests** — `npm run test:cloudflare` runs the same signaling suite against a local workerd/SQLite Durable Object runtime. `npm run test:cloudflare-assets` also checks Wrangler's local asset routing. Neither runs a live external relay.
+
 - **Verify** — check /health and WSS, open two different networks, verify the dashboard path, transfer, controls and calls, then test lock, leave and reconnection. Run LIVE_ORIGIN=https://your-host.example node tests/watch.mjs from a test machine against your own deployment. The probe checks /health and exercises a complete two-browser room over the deployed origin.
 
 ## Architecture
@@ -56,3 +59,7 @@ flowchart LR
 ```
 
 [Architecture](ARCHITECTURE.md) · [Progress](PROGRESS.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Audit](SECURITY_REPORT.md) · [License](LICENSE)
+
+### Neutral public URL (Cloudflare Pages)
+
+After the `moontogether` Worker has been deployed with the `Room` namespace, create a separate **Pages** project named `moontogether` if available, selecting this repository only. Production branch: `main`; root directory: `pages`; build command: `npm run build`; output directory: `dist`. Its `wrangler.jsonc` binds the existing SQLite room namespace from the Worker. No other Worker or the account-wide workers.dev name needs to change. The intended public address is `https://moontogether.pages.dev/`. Pages previews deliberately reject room creation instead of touching production room state. Only `/signal` and `/health` invoke Pages Functions; movie files never pass through Pages, and the existing Worker link remains a fallback. Verify project-name availability and live room behavior before promising the address.

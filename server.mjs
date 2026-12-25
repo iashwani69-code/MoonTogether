@@ -91,7 +91,7 @@ server.on('upgrade', (req, socket, head) => {
       ? local
       : 'https://' + req.headers.host)
   if (
-    req.url !== '/signal' ||
+    req.url.split('?')[0] !== '/signal' ||
     req.headers.origin !== expected ||
     wss.clients.size >= 2000 ||
     !allow(attempts, socket.remoteAddress, 120)

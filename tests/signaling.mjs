@@ -5,9 +5,14 @@ import { once } from 'node:events'
 import { randomBytes, createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { WebSocket } from 'ws'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join as pathJoin } from 'node:path'
 
 const origin = 'http://127.0.0.1:3721'
 const endpoint = 'ws://127.0.0.1:3721/signal'
+const cloudflare = process.env.MOON_CLOUDFLARE_TEST === '1'
+const routedEndpoint = (payload) => !cloudflare ? endpoint : endpoint + '?room=' + (typeof payload.token === 'string' && /^[a-f0-9]{64}$/.test(payload.token) ? invite(payload.host ? invite(payload.token) : payload.token) : token())
 const token = () => randomBytes(32).toString('hex')
 const invite = (secret) => createHash('sha256').update(secret).digest('hex')
 const join = (key, host = false, pin = '1234', resume = token()) => ({
@@ -19,10 +24,12 @@ const join = (key, host = false, pin = '1234', resume = token()) => ({
 })
 
 test(
-  'private rooms, lock, PIN, slot reservation, signaling isolation and cleanup',
-  { timeout: 15000 },
+  (cloudflare ? 'Cloudflare Worker' : 'Node server') + ': private rooms, lock, PIN, slot reservation, signaling isolation and cleanup',
+  { timeout: cloudflare ? 45000 : 15000 },
   async (t) => {
-    const server = spawn(process.execPath, ['server.mjs'], {
+    const temp = mkdtempSync(pathJoin(tmpdir(), 'moon-signaling-'))
+    const args = cloudflare ? (process.env.MOON_WRANGLER_TEST ? ['node_modules/wrangler/bin/wrangler.js', 'dev', '--local', '--ip', '127.0.0.1', '--port', '3721', '--persist-to', temp] : ['test-support/workerd-server.mjs']) : ['server.mjs']
+    const server = spawn(process.execPath, args, {
       env: {
         ...process.env,
         PORT: '3721',
@@ -30,6 +37,8 @@ test(
         ORIGIN: origin,
         STUN_URL: '',
         TURN_URL: '',
+        CLOUDFLARE_SEND_METRICS: 'false',
+        WRANGLER_LOG: 'error',
       },
       stdio: 'inherit',
     })
@@ -37,8 +46,9 @@ test(
     t.after(() => {
       for (const ws of sockets) ws.terminate()
       server.kill()
+      rmSync(temp, {recursive: true, force: true})
     })
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < (cloudflare ? 250 : 100); i++) {
       if (server.exitCode !== null) assert.fail('server exited')
       const res = await fetch(origin + '/health').catch(() => null)
       if (res?.status === 204) {
@@ -46,17 +56,22 @@ test(
           res.headers.get('content-security-policy'),
           /frame-ancestors 'none'/,
         )
+        if (cloudflare && process.env.MOON_WRANGLER_TEST) {
+          const page = await fetch(origin + '/')
+          assert.equal(page.status, 200)
+          assert.match(await page.text(), /MoonTogether/)
+        }
         break
       }
       await delay(40)
     }
-    const crossOrigin = new WebSocket(endpoint, {
+    const crossOrigin = new WebSocket(cloudflare ? endpoint + '?room=' + token() : endpoint, {
       origin: 'https://example.invalid',
     })
     await once(crossOrigin, 'error')
 
-    async function open(payload, reject = false) {
-      const ws = new WebSocket(endpoint, { origin })
+    async function open(payload, reject = false, overrideEndpoint) {
+      const ws = new WebSocket(overrideEndpoint || routedEndpoint(payload), { origin })
       sockets.push(ws)
       ws.received = []
       ws.on('message', (data) => ws.received.push(JSON.parse(data)))
@@ -80,6 +95,7 @@ test(
     const key = invite(secret)
     await open(join(key), true)
     await open(join('bad', true), true)
+    if (cloudflare) await open(join(secret, true), true, endpoint + '?room=' + token())
     const host = await open(join(secret, true))
     const other = await open(join(token(), true))
     await open(join(key, false, '0000'), true)
@@ -87,6 +103,7 @@ test(
     host.write({ type: 'lock', value: true })
     await open(join(key), true)
     host.write({ type: 'lock', value: false })
+    if (cloudflare) await open(join(key), true, endpoint + '?room=' + token())
     const payload = join(key)
     const guest = await open(payload)
     const { generation } = await guest.read('start')

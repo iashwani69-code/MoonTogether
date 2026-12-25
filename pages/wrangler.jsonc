@@ -1,0 +1,17 @@
+{
+  "name": "moontogether",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-12-25",
+  "durable_objects": {
+    "bindings": [
+      {"name": "ROOMS", "class_name": "Room", "script_name": "moontogether"}
+    ]
+  },
+  "vars": {"PAGES_ORIGIN": "https://moontogether.pages.dev"},
+  "env": {
+    "preview": {
+      "durable_objects": {"bindings": []},
+      "vars": {"PAGES_ORIGIN": "https://moontogether.pages.dev"}
+    }
+  }
+}
