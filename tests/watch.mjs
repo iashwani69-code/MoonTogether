@@ -139,6 +139,15 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
     const footer = document.querySelector('.site-credit').getBoundingClientRect()
     return footer.top >= 0 && footer.bottom <= innerHeight + 2
   })
+  const mobileCdp = await landscape.context().newCDPSession(landscape)
+  await mobileCdp.send('Emulation.setPageScaleFactor', {pageScaleFactor:2})
+  await mobileCdp.send('Emulation.setPageScaleFactor', {pageScaleFactor:1})
+  await landscape.evaluate(() => window.scrollTo(0,0))
+  await landscape.mouse.wheel(0,2000)
+  await landscape.waitForFunction(() => {
+    const footer = document.querySelector('.site-credit').getBoundingClientRect()
+    return window.scrollY > 0 && footer.bottom <= innerHeight+2 && document.documentElement.scrollWidth <= innerWidth+1
+  })
   await landscape.close()
   await h.setViewportSize({ width: 1440, height: 900 })
   await h.click('#joinToggle')
