@@ -167,7 +167,7 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
   await h.click('#inviteRevealPassword')
   assert.equal(await h.locator('#invitePassword').getAttribute('type'), 'text')
   const roomId = await h.locator('#inviteRoomId').inputValue()
-  assert.match(roomId, /^MT1-[A-Za-z0-9_-]{43}$/)
+  assert.match(roomId, /^[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){3}$/)
   await h.click('#inviteClose')
   assert.equal(await h.locator('#invitePanel').isVisible(), false)
   await g.addInitScript(() => {
@@ -181,7 +181,7 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
   await g.goto(url)
   await g.click('#joinToggle')
   await g.fill('#joinNickname', 'Sol')
-  await g.fill('#joinLink', roomId)
+  await g.fill('#joinLink', roomId.toLowerCase().replace(/-/g, ''))
   await g.fill('#joinPin', 'Moon-Lake 74!')
   const start = Date.now()
   await g.click('#joinEntry button[type=submit]')
