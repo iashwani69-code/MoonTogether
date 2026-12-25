@@ -712,7 +712,7 @@
 <small>MP4, MOV, MKV or WebM · Up to 10 GB</small>
 </div>
 <div id="effects" aria-hidden="true"></div>
-<div id="float" hidden><video id="remote" aria-label="Partner camera" playsinline autoplay></video><video id="local" aria-label="Your camera" playsinline muted autoplay></video></div>
+<div id="float" hidden><video id="remote" aria-label="Partner camera" playsinline autoplay></video><video id="local" aria-label="Your camera" playsinline muted autoplay></video><span id="partnerShareLabel" hidden>Partner screen share</span></div>
 </div>
 <div class="tools">
 <div class="row"><input aria-label="Seek" id="seek" type="range" value="0" min="0" max="0" step=".1"><span id="time">0:00</span></div>
@@ -723,6 +723,7 @@
 </div>
 <div class="row source"><input type="file" id="file" aria-label="Select a movie" accept=".mp4,.mkv,.webm,.mov,.m4v"><span id="ready" role="status">Select a movie</span></div>
 <div class="row contacts" role="group" aria-label="Call and chat"><button id="mic" title="Toggle microphone" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6a3 3 0 0 1 6 0v5a3 3 0 1 1-6 0ZM5 11a7 7 0 1 0 14 0m-7 7v4m-3 0h6"/></svg>Mic</button><button id="cam" title="Toggle camera" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h9q2 0 2 2v8q0 2-2 2H4q-2 0-2-2V8q0-2 2-2ZM15 10l7-4v12l-7-4"/></svg>Camera</button><button id="flip" title="Switch camera" aria-label="Switch camera"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h17l-4-4m5 12H4l4 4"/></svg></button><button id="pip" title="Partner picture in picture" aria-label="Partner picture in picture"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4h20v16H2ZM11 11h8v6h-8Z"/></svg></button><button id="chatToggle" aria-controls="chat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16q2 0 2 2v10q0 2-2 2H9l-6 4V6q0-2 1-2Z"/></svg>Chat</button></div>
+<div class="row screen-share-controls"><button id="screenShare" type="button" aria-pressed="false" aria-describedby="screenHelp">Share screen</button><span id="screenShareStatus" role="status" hidden></span><small id="screenHelp">Share a browser tab, window or display using a supported desktop browser. Sharing replaces your camera and microphone; choose only content you have permission to share. Live quality depends on your connection.</small></div>
 <details><summary>Viewing settings</summary>
 <div class="row"><label>Call volume <input type="range" id="callVolume" value="1" min="0" max="1" step=".01"></label>
 <label><input type="checkbox" id="duck">Lower movie during calls</label>

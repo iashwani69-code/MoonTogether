@@ -484,8 +484,8 @@ el('inviteClose').onclick = () => {
 }
 el('share').onclick = async () => {
   if (!host) return
-  if (!source || movie.readyState < 1)
-    return notice('Select a playable movie first.')
+  if (source && movie.readyState < 1)
+    return notice('Wait for the selected movie to load, or start a screen-only room.')
   const guestToken = await inviteToken(token)
   const url = location.origin + location.pathname + '#' + guestToken
   input('inviteLink').value = url
@@ -546,11 +546,11 @@ el('theater').onclick = () => {
 el('fullscreen').onclick = async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen()
-    else if (movie.requestFullscreen) await movie.requestFullscreen()
-    else
-      (
-        movie as HTMLVideoElement & { webkitEnterFullscreen(): void }
-      ).webkitEnterFullscreen()
+    else {
+      const target = call.fullscreenVideo()
+      if (target.requestFullscreen) await target.requestFullscreen()
+      else (target as HTMLVideoElement & { webkitEnterFullscreen(): void }).webkitEnterFullscreen()
+    }
   } catch {
     notice('Use theater mode on this browser.')
   }

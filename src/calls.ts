@@ -11,7 +11,11 @@ export function calls(
     inbound = new MediaStream(),
     pc: RTCPeerConnection | undefined,
     front = true,
-    partner = false
+    partner = false,
+    partnerScreen = false,
+    screenCapture: MediaStream | undefined,
+    screenBusy = 0,
+    devicePending = 0
   // Empty streams can prevent window.load from firing in Chromium.
   let epoch = 0
   let constrained: MediaStreamTrack | undefined
@@ -28,13 +32,45 @@ export function calls(
   }
   const sender = (kind: string) =>
     pc?.getTransceivers().find((t) => t.receiver.track.kind === kind)?.sender
-  function show() {
+  const screenButton = el('screenShare')
+  const screenStatus = el('screenShareStatus')
+  const screenSupported = () =>
+    typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+  if (!screenSupported())
+    el('screenHelp').textContent =
+      'Screen sharing is not supported on this browser. Use a supported desktop browser to share; you can still watch a partner’s screen here.'
+
+  function screenControls() {
+    const sharing = Boolean(screenCapture)
+    const busy = sharing || screenBusy > 0
+    for (const key of ['cam', 'mic', 'flip'])
+      el(key).disabled = busy || devicePending > 0
+    screenButton.disabled = screenBusy > 0 || devicePending > 0
+    screenButton.textContent = sharing ? 'Stop sharing' : 'Share screen'
+    screenButton.setAttribute('aria-pressed', String(sharing))
+    screenStatus.hidden = !sharing
+    screenStatus.textContent = sharing
+      ? 'Your screen is live · ' +
+        (screenCapture!.getAudioTracks().some(t => t.readyState === 'live')
+          ? 'shared audio on'
+          : 'no shared audio')
+      : ''
+    local.setAttribute('aria-label', sharing ? 'Your shared screen preview' : 'Your camera')
+  }
+  function showBox() {
     box.hidden =
       !partner &&
       !stream.getVideoTracks().length &&
       !inbound.getAudioTracks().some((t) => !t.muted)
     local.hidden = !stream.getVideoTracks().length
-    send({ type: 'call', video: !local.hidden })
+    box.classList.toggle('partner-screen', partnerScreen)
+    remote.setAttribute('aria-label', partnerScreen ? 'Partner screen share' : 'Partner camera')
+    el('partnerShareLabel').hidden = !partnerScreen
+  }
+  function show() {
+    showBox()
+    screenControls()
+    send({ type: 'call', video: !local.hidden, screen: Boolean(screenCapture) })
     movie.volume =
       +input('volume').value *
       (input('duck').checked && inbound.getAudioTracks().some((t) => !t.muted)
@@ -44,8 +80,9 @@ export function calls(
   async function change(kind: 'audio' | 'video', flip = false) {
     const request = epoch
     const btn = el(kind === 'audio' ? 'mic' : 'cam')
-    if (btn.disabled) return
-    btn.disabled = true
+    if (btn.disabled || screenCapture || screenBusy) return
+    devicePending++
+    screenControls()
     try {
       const old = stream.getTracks().find((t) => t.kind === kind)
       if (old) {
@@ -91,7 +128,7 @@ export function calls(
     } catch {
       notice('Check ' + kind + ' permission and device availability.')
     } finally {
-      btn.disabled = false
+      devicePending--
       btn.setAttribute(
         'aria-pressed',
         String(stream.getTracks().some((t) => t.kind === kind)),
@@ -99,6 +136,106 @@ export function calls(
       show()
     }
   }
+  function dropScreen() {
+    const captured = screenCapture
+    screenCapture = undefined
+    if (!captured) return
+    for (const track of captured.getTracks()) {
+      track.onended = null
+      stream.removeTrack(track)
+      track.stop()
+    }
+    if (!stream.getVideoTracks().length) local.srcObject = null
+    for (const key of ['mic', 'cam']) el(key).setAttribute('aria-pressed', 'false')
+  }
+
+  async function stopScreen() {
+    const connection = pc
+    dropScreen() // stop the local display immediately, before any network await
+    screenBusy++
+    show()
+    try {
+      if (connection && connection === pc) {
+        await Promise.all([sender('video')?.replaceTrack(null), sender('audio')?.replaceTrack(null)])
+      }
+    } catch {
+      notice('Screen capture stopped on this device.')
+    } finally {
+      screenBusy--
+      show()
+    }
+  }
+
+  async function shareScreen() {
+    if (screenCapture) return stopScreen()
+    if (screenBusy || devicePending) return
+    if (!screenSupported())
+      return notice('Screen capture requires a supported desktop browser. You can still watch here.')
+    const connection = pc
+    if (!connection || connection.connectionState !== 'connected' || !sender('video') || !sender('audio'))
+      return notice('Invite your partner and wait for the private room to connect before sharing.')
+    const request = epoch
+    screenBusy++
+    screenControls()
+    let captured: MediaStream | undefined
+    try {
+      // This call is made directly in the user's click handler. The native picker
+      // controls permission/source selection. Audio is only used if it returns it.
+      captured = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 30, max: 60 } },
+        audio: true,
+      })
+      const videoTrack = captured.getVideoTracks()[0]
+      const audioTrack = captured.getAudioTracks()[0]
+      if (request !== epoch || connection !== pc) return
+      if (!videoTrack || videoTrack.readyState !== 'live') throw Error('No live display')
+      // Successful consent only: stop the camera/microphone, never mix a live mic
+      // into screen audio and never restore either device without a new click.
+      for (const track of stream.getTracks()) {
+        track.onended = null
+        track.stop()
+        stream.removeTrack(track)
+      }
+      for (const key of ['mic', 'cam']) el(key).setAttribute('aria-pressed', 'false')
+      screenCapture = captured
+      for (const track of captured.getTracks())
+        if (track !== videoTrack && track !== audioTrack) track.stop()
+      stream.addTrack(videoTrack)
+      if (audioTrack) stream.addTrack(audioTrack)
+      local.srcObject = stream
+      try { videoTrack.contentHint = 'detail' } catch { /* platform may not implement contentHint */ }
+      videoTrack.onended = () => {
+        if (screenCapture === captured) void stopScreen()
+      }
+      if (audioTrack) audioTrack.onended = () => {
+        if (screenCapture !== captured) return
+        stream.removeTrack(audioTrack)
+        void sender('audio')?.replaceTrack(null).catch(() => {})
+        show()
+      }
+      await sender('audio')!.replaceTrack(audioTrack ?? null)
+      if (request !== epoch || connection !== pc || screenCapture !== captured) return
+      await sender('video')!.replaceTrack(videoTrack)
+      if (request !== epoch || connection !== pc || screenCapture !== captured) return
+      if (videoTrack.readyState !== 'live') throw Error('Screen capture ended')
+    } catch {
+      if (captured && screenCapture === captured) {
+        dropScreen()
+        if (connection === pc) {
+          await Promise.allSettled([sender('video')?.replaceTrack(null), sender('audio')?.replaceTrack(null)])
+        }
+      }
+      if (request === epoch) notice('Screen sharing was cancelled or unavailable. Try a supported desktop browser.')
+    } finally {
+      if (captured && screenCapture !== captured)
+        captured.getTracks().forEach(t => t.stop())
+      screenBusy--
+      show()
+    }
+  }
+  screenButton.onclick = shareScreen
+  screenControls()
+
   el('mic').onclick = () => change('audio')
   el('cam').onclick = () => change('video')
   el('flip').onclick = () => {
@@ -119,6 +256,7 @@ export function calls(
     if (remote.paused && inbound.active) void remote.play().catch(() => {})
   })
   box.onpointerdown = (e) => {
+    if (partnerScreen) return
     if (e.offsetX > box.clientWidth - 20 && e.offsetY > box.clientHeight - 20)
       return
     const x = e.clientX - box.offsetLeft,
@@ -153,16 +291,20 @@ export function calls(
           .catch(() => notice('Toggle call device to retry.'))
       show()
     },
-    receive(m: { video: boolean }) {
+    receive(m: { video: boolean; screen?: boolean }) {
       partner = m.video === true
-      box.hidden =
-        !partner &&
-        !stream.getVideoTracks().length &&
-        !inbound.getAudioTracks().some((t) => !t.muted)
+      partnerScreen = partner && m.screen === true
+      showBox()
+    },
+    fullscreenVideo() {
+      return partnerScreen ? remote : movie
     },
     disconnect() {
+      epoch++ // invalidate any pending native capture picker
+      dropScreen() // never keep capturing or automatically resume after disconnect
       pc = undefined
       partner = false
+      partnerScreen = false
       remote.srcObject = null
       inbound = new MediaStream()
       show()
@@ -171,7 +313,7 @@ export function calls(
       const settings = stream.getVideoTracks()[0]?.getSettings()
       if (!settings) return 'Off'
       return settings.width && settings.height
-        ? settings.width +
+        ? (screenCapture ? 'Screen · ' : '') + settings.width +
             ' × ' +
             settings.height +
             (settings.frameRate
@@ -181,6 +323,7 @@ export function calls(
     },
     close() {
       epoch++
+      dropScreen()
       stream.getTracks().forEach((t) => {
         t.stop()
         stream.removeTrack(t)
@@ -192,22 +335,28 @@ export function calls(
     },
     adapt(rate: number, overloaded: boolean) {
       const tx = sender('video')
-      if (!tx?.track) return
+      if (!tx?.track || tx.track.readyState !== 'live') return
       if (overloaded || rate < 1500000) reducedUntil = performance.now() + 15000
       // Adapt camera *capture* as well as RTP. Scaling only after capture
       // keeps the high-resolution preview and sensor running under load.
       const low = limited() || performance.now() < reducedUntil
       const camera = tx.track
-      if (low !== (constrained === camera)) {
+      const display = screenCapture?.getVideoTracks().includes(camera)
+      if (!display && low !== (constrained === camera)) {
         constrained = low ? camera : undefined
         void camera.applyConstraints(capture(low)).catch(() => {})
       }
       const params = tx.getParameters(),
         encoding = params.encodings[0]
-      const cap = low ? 150000 : 1200000
-      if (encoding && encoding.maxBitrate !== cap) {
+      // Keep the selected display resolution; screen traffic is compressed RTP
+      // and can adapt its bitrate/frame rate without forcing camera constraints.
+      const cap = display
+        ? Math.round(Number.isFinite(rate) && rate > 0 ? Math.max(250000, Math.min(8000000, rate * 0.65)) : 2500000)
+        : low ? 150000 : 1200000
+      const fps = display ? (cap < 700000 ? 15 : 30) : cap < 200000 ? 12 : 24
+      if (encoding && (encoding.maxBitrate !== cap || encoding.maxFramerate !== fps)) {
         encoding.maxBitrate = cap
-        encoding.maxFramerate = cap < 200000 ? 12 : 24
+        encoding.maxFramerate = fps
         encoding.scaleResolutionDownBy = 1
         void tx.setParameters(params).catch(() => {})
       }

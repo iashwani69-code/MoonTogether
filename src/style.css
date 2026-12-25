@@ -1116,3 +1116,37 @@ details input {
   #room #seek, #room #volume { touch-action:pan-x; }
   .invite-panel { overscroll-behavior-y:auto; }
 }
+
+
+/* Screen-sharing is explicitly initiated and stopped via browser capture.
+   A received display fills only the watch stage; room controls stay accessible. */
+.screen-share-controls { flex-wrap: wrap; align-items: center; gap: 8px; }
+#screenHelp { flex: 1 1 100%; color: #d9c7ef; line-height: 1.45; overflow-wrap: anywhere; }
+#screenShare[aria-pressed="true"] { background: #9b334a; color: #fff; }
+#screenShareStatus { color: #ffe0e9; font-size: 13px; }
+#float.partner-screen {
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none;
+  max-height: none;
+  aspect-ratio: auto;
+  resize: none;
+  cursor: default;
+  touch-action: auto;
+  z-index: 3;
+  border-radius: 0;
+  background: #030207;
+}
+#float.partner-screen #remote { object-fit: contain; }
+#partnerShareLabel {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: #21182be0;
+  color: white;
+  font-size: 12px;
+  pointer-events: none;
+}

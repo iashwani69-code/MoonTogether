@@ -36,7 +36,7 @@ const headers = {
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
   'Referrer-Policy': 'no-referrer',
   'Permissions-Policy':
-    'microphone=(self), camera=(self), geolocation=(), display-capture=()',
+    'microphone=(self), camera=(self), geolocation=(), display-capture=(self)',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Strict-Transport-Security': 'max-age=31536000',
