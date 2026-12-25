@@ -1094,3 +1094,25 @@ details input {
 #entry > label > div { flex:none; margin-top:8px; }
 #entry .password-help { grid-column:1/-1; font-size:12px; margin-top:-8px; line-height:1.35; }
 .invite-panel { max-height:calc(100dvh - 82px); overflow-y:auto; }
+
+/* Short landscape screens, including Android Chrome's Desktop site mode.
+   The document, not a clipped nested panel, owns vertical scrolling. */
+@media (orientation: landscape) and (max-height: 650px) {
+  html, body { height:auto; min-height:100%; overflow-x:clip; overflow-y:visible; touch-action:pan-y pinch-zoom; }
+  #home { height:auto; min-height:100svh; overflow:clip; padding-bottom:max(20px, env(safe-area-inset-bottom)); }
+  #home header, #home .hero, #home .site-credit { flex-shrink:0; }
+  #home .hero { margin:18px auto 0; padding:0 0 18px; width:min(100%,435px); }
+  #home h1 { font-size:clamp(44px,7vw,72px); margin:12px 0; }
+  #home { background:#0c0a1d; }
+  #home .art { pointer-events:none; inset:0 auto auto 0; width:100%; height:min(100svh,650px); max-height:650px; }
+  #home:before { background:linear-gradient(180deg,#0c091c45 0%,#0c0a1d 90%); }
+  #home .art .cloud-drift, #home .art .water-ripple { will-change:auto; }
+  #room, #room.theater { height:auto; min-height:100svh; overflow:visible; padding-bottom:max(20px, env(safe-area-inset-bottom)); }
+  #room .layout { display:block; min-height:0; }
+  #room .screen { width:100%; min-width:0; }
+  #room #movie { height:clamp(170px,55svh,360px); max-width:100%; }
+  #room #chat { position:relative; inset:auto; width:100%; height:clamp(240px,75svh,450px); min-height:0; margin-top:12px; }
+  #room #messages { min-height:50px; overflow-y:auto; overscroll-behavior-y:auto; }
+  #room #seek, #room #volume { touch-action:pan-x; }
+  .invite-panel { overscroll-behavior-y:auto; }
+}

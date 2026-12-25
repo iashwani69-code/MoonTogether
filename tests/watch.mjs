@@ -127,6 +127,28 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
     assert.deepEqual(result.clipped, [], 'clipped controls at ' + width + 'x' + height)
     console.log('Responsive landing + Join checked', width + 'x' + height)
   }
+  // Desktop-mode mobile landscape uses a wider CSS viewport and touch input.
+  const landscape = await b.newPage({ viewport:{width:980,height:430}, isMobile:true, hasTouch:true })
+  await landscape.goto(url)
+  await landscape.click('#joinToggle')
+  await landscape.evaluate(() => window.scrollTo(0,0))
+  await landscape.mouse.move(490,330)
+  await landscape.mouse.wheel(0,2200)
+  await landscape.waitForFunction(() => window.scrollY > 0)
+  await landscape.waitForFunction(() => {
+    const footer = document.querySelector('.site-credit').getBoundingClientRect()
+    return footer.top >= 0 && footer.bottom <= innerHeight + 2
+  })
+  const mobileCdp = await landscape.context().newCDPSession(landscape)
+  await mobileCdp.send('Emulation.setPageScaleFactor', {pageScaleFactor:2})
+  await mobileCdp.send('Emulation.setPageScaleFactor', {pageScaleFactor:1})
+  await landscape.evaluate(() => window.scrollTo(0,0))
+  await landscape.mouse.wheel(0,2000)
+  await landscape.waitForFunction(() => {
+    const footer = document.querySelector('.site-credit').getBoundingClientRect()
+    return window.scrollY > 0 && footer.bottom <= innerHeight+2 && document.documentElement.scrollWidth <= innerWidth+1
+  })
+  await landscape.close()
   await h.setViewportSize({ width: 1440, height: 900 })
   await h.click('#joinToggle')
   // Keep decorative animation off for reduced-motion users and out of the movie room.
@@ -474,6 +496,15 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
     await g.waitForFunction(
       () => document.documentElement.scrollWidth <= innerWidth,
     )
+    await g.setViewportSize({ width:980, height:430 })
+    await g.evaluate(() => window.scrollTo(0,0))
+    await g.mouse.move(490,330)
+    await g.mouse.wheel(0,2000)
+    await g.waitForFunction(() => window.scrollY > 0)
+    await g.waitForFunction(() => {
+      const box = document.querySelector('#room details:last-of-type').getBoundingClientRect()
+      return box.width > 0 && box.bottom <= innerHeight + 2
+    })
     await g.evaluate(() => window.testSocket.close())
     await h.waitForFunction(() =>
       document.querySelector('#status').textContent.includes('Waiting'),
