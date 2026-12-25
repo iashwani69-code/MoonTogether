@@ -114,11 +114,11 @@ test('Test-only guest range demux recovers center dialogue from original MKV wit
   await g.fill('#joinLink',room);await g.fill('#joinPin',pin);await g.click('#joinEntry button[type=submit]')
   await g.waitForFunction(()=>history.state?.moonRoom)
 
-  await h.setInputFiles('#file',source)
+  await h.setInputFiles('#file',{name:'dual.mkv',mimeType:'video/x-matroska',buffer:readFileSync(source)})
   await h.waitForFunction(()=>!document.querySelector('#cloudUpload').disabled)
   await h.fill('#cloudAccessCode',code)
   await h.click('#cloudUpload')
-  await h.waitForFunction(()=>document.querySelector('#cloudCancel').hidden&&/Private upload complete/.test(document.querySelector('#uploadStatus').textContent))
+  await h.waitForFunction(()=>document.querySelector('#cloudCancel').hidden&&/Private upload complete/.test(document.querySelector('#uploadStatus').textContent)).catch(async err=>{throw Error('Upload status: '+await h.locator('#uploadStatus').textContent(),{cause:err})})
   const playable=()=>navigator.serviceWorker.controller&&document.querySelector('#movie').src.includes('/moon-stream/')&&document.querySelector('#movie').readyState>=2&&!document.querySelector('#movie').error
   await Promise.all([h,g].map(page=>page.waitForFunction(playable)))
   assert.ok(signedWrites>0&&signedReads>0)
