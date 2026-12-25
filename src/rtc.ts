@@ -2,6 +2,9 @@ type Options = {
   token: string
   host: boolean
   pin: string
+  resume: string
+  recovering: boolean
+  joined: (invitation: string, pending: boolean, locked: boolean) => void
   status: (message: string) => void
   ready: (
     control: RTCDataChannel,
@@ -32,23 +35,33 @@ async function hashToken(value: string) {
   )
 }
 
+// Recreate an automatic password after reload without storing the PIN.
+// The host's random 256-bit seat secret never goes into an invitation.
+export async function generatedPassword(resume: string) {
+  return 'MT-' + (await hashToken('moon-host-pin-v1:' + resume)).slice(0, 24)
+}
+
 export async function inviteToken(hostSecret: string) {
   const digest = await hashToken(hostSecret)
   return hostSecret.startsWith('v2-') ? 'v2-' + digest.slice(0,20) : digest
 }
 
 export function connect(opts: Options) {
-  const { host, token, pin, status } = opts
-  const resume = createToken()
+  const { host, token, pin, resume, status } = opts
+  let recovering = opts.recovering
+  let joined = false
+  let leaving = false
+  const invitation = host && !recovering ? inviteToken(token) : Promise.resolve(token)
   const baseUrl = import.meta.env.VITE_SIGNAL_URL ||
     new URL('/signal', location.href).href.replace(/^http/, 'ws')
   // Route to one Durable Object without sending the guest or host token in the URL.
   const routeUrl = (async () => {
     const url = new URL(baseUrl)
-    url.searchParams.set('room', await hashToken(host ? await inviteToken(token) : token))
+    url.searchParams.set('room', await hashToken(await invitation))
     return url.href
   })()
   let cloudMode = false
+  let cloudAvailable = false
   let socket: WebSocket
   let peer: RTCPeerConnection | undefined
   let generation = 0
@@ -57,6 +70,7 @@ export function connect(opts: Options) {
   let locked: boolean | undefined
   let retryTimer = 0
   let watchdog = 0
+  let probeTimer = 0
   let peerAttempts = 0
   let pending: RTCIceCandidateInit[] = []
 
@@ -81,7 +95,10 @@ export function connect(opts: Options) {
     reset()
     // Keep the cloud movie running while retrying calls and chat after a
     // brief network loss. Bound retries on networks without a direct path.
-    if (cloudMode && peerAttempts >= 3) return
+    if (peerAttempts >= 3) {
+      status(cloudAvailable ? 'Direct connection unavailable. Private cloud is still available.' : 'Direct connection unavailable.')
+      return
+    }
     status(peerAttempts >= 2 ? 'Direct connection unavailable · retrying' : 'Reconnecting peers…')
     send({ type: 'restart' })
   }
@@ -90,7 +107,13 @@ export function connect(opts: Options) {
     reset()
     peerAttempts++
     status(peerAttempts >= 3 ? 'Direct connection unavailable · retrying' : 'Connecting peers…')
-    const pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' })
+    let pc: RTCPeerConnection
+    try {
+      pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' })
+    } catch {
+      status(cloudAvailable ? 'Direct connection unavailable. Private cloud is still available.' : 'Direct connection unavailable.')
+      return
+    }
     peer = pc
     watchdog = window.setTimeout(() => restart(pc), 30000)
     pc.onicecandidate = ({ candidate }) => {
@@ -153,6 +176,8 @@ export function connect(opts: Options) {
     sdp: string
     cloud?: boolean
     cloudRestricted?: boolean
+    canResume?: boolean
+    uploadPending?: boolean
     access?: string
     payload?: unknown
     direct?: boolean
@@ -161,9 +186,19 @@ export function connect(opts: Options) {
     complete?: boolean
   }
   async function receive(m: Signal) {
+    if (m.type === 'alive' || (leaving && m.type !== 'joined')) return
     if (m.type === 'joined') {
       retries = 0
-      opts.cloudAvailable?.(m.cloud === true,m.cloudRestricted===true)
+      joined = true
+      if (leaving) {
+        send({ type: 'leave' })
+        return
+      }
+      // Old backends can continue using their original join protocol.
+      recovering = m.canResume === true
+      if (recovering) opts.joined(await invitation, m.uploadPending === true, m.locked === true)
+      cloudAvailable = m.cloud === true
+      opts.cloudAvailable?.(cloudAvailable, m.cloudRestricted === true)
       if (host && m.locked && locked !== true) {
         locked = true
         opts.ended(true)
@@ -227,8 +262,15 @@ export function connect(opts: Options) {
     const ws = new WebSocket(url)
     socket = ws
     let queue = Promise.resolve()
-    ws.onopen = () => send({ type: 'join', token, host, pin, resume })
+    const key = await invitation
+    ws.onopen = () => {
+      if (stopped || socket !== ws) return
+      send(recovering
+        ? { type: 'resume', token: key, host, resume }
+        : { type: 'join', token, host, pin, resume })
+    }
     ws.onmessage = (e) => {
+      if (socket === ws) window.clearTimeout(probeTimer)
       queue = queue
         .then(async () => {
           if (socket === ws && !stopped && ws.readyState === WebSocket.OPEN) {
@@ -240,12 +282,14 @@ export function connect(opts: Options) {
         })
     }
     ws.onclose = (e) => {
-      if (stopped) return
+      if (stopped || socket !== ws) return
+      window.clearTimeout(probeTimer)
+      joined = false
       reset()
-      if (e.code >= 4000) {
+      if (leaving || (e.code >= 4000 && e.code !== 4008)) {
         stopped = true
         opts.ended(false)
-        status(e.reason || 'Room unavailable')
+        status(e.code === 4003 && recovering ? 'Room closed or reservation expired.' : e.reason || 'Room unavailable')
         return
       }
       status('Reconnecting to room…')
@@ -268,12 +312,17 @@ export function connect(opts: Options) {
         return fetch(url,{...init,signal,headers:{...init.headers,Authorization:'Bearer '+resume}})
       }
       const fingerprint = hex(new Uint8Array(await crypto.subtle.digest('SHA-256',await new Blob([String(file.size),file.slice(0,65536),file.slice(Math.max(0,file.size-65536))]).arrayBuffer())))
-      let res=await request('init',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({size:file.size,type:file.type||'video/mp4',fingerprint,accessCode})})
+      // Android file providers sometimes label an MP4 as generic binary.
+      const type = /\.(mp4|m4v)$/i.test(file.name) ? 'video/mp4' : file.type
+      let res=await request('init',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({size:file.size,type,fingerprint,accessCode})})
       if(res.status===409)res=await request('status')
-      if(!res.ok)throw Error('Cloud capacity unavailable or another file is active')
+      if (res.status === 403) throw Error('Check the beta code and your room connection, then retry.')
+      if (res.status === 429) throw Error('Private storage or monthly quota is full. Try again later.')
+      if (!res.ok) throw Error('Private upload unavailable. Check the room connection and movie format.')
       let {next,chunk,complete,fingerprint:storedFingerprint,direct}=await res.json()
       if(storedFingerprint!==fingerprint)throw Error('Resume requires the same file')
       if(complete)throw Error('A cloud movie is already ready')
+      progress(Math.min(file.size, next * chunk))
       for(let i=next;i<Math.ceil(file.size/chunk);i++){
         let ok=false
         for(let attempt=0;attempt<3;attempt++){
@@ -293,12 +342,25 @@ export function connect(opts: Options) {
       }
       if(!(await request('finish',{method:'POST'})).ok)throw Error('Cloud upload not finalized')
     },
-    close() {
+    // Navigation only releases the transport, never the server reservation.
+    suspend() {
       stopped = true
       window.clearTimeout(retryTimer)
-      send({ type: 'leave' })
+      window.clearTimeout(probeTimer)
       socket?.close()
       reset()
+    },
+    leave() {
+      leaving = true
+      if (joined && socket?.readyState === WebSocket.OPEN) send({ type: 'leave' })
+      // If reconnecting, the joined handler sends leave once authenticated.
+    },
+    checkConnection() {
+      if (stopped || !joined || !recovering || socket.readyState !== WebSocket.OPEN) return
+      send({ type: 'probe' })
+      window.clearTimeout(probeTimer)
+      const current = socket
+      probeTimer = window.setTimeout(() => current.close(), 12000)
     },
     lock(value: boolean) {
       locked = value

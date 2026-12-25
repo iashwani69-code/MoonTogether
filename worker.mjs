@@ -6,7 +6,7 @@ import { configured as tigrisConfigured, uploadLink, downloadLink, tigrisHead, t
 import { CHUNK, MAX_CLOUD_BYTES, validManifest, partSize, partKey, readPart, movieResponse, parseRange, cloudControl, fastStart, json, fail } from './cloud-media.mjs'
 
 const HOUR = 3600000
-const RESERVE = 90000
+const RESERVE = 15 * 60 * 1000
 const token = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 const digest = value => createHash('sha256').update(value).digest('hex')
 const equal = (a, b) => token(a) && token(b) && timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'))
@@ -337,32 +337,43 @@ export class Room extends DurableObject {
       try { m = JSON.parse(data) } catch { return close(ws, 4003, denyText) }
       if (!m || typeof m.type !== 'string') return close(ws, 4003, denyText)
       if (!a.role) {
-        if (a.joinBy <= Date.now() || m.type !== 'join' || !roomToken(m.token, m.host) || !token(m.resume) ||
-            typeof m.host !== 'boolean' || typeof m.pin !== 'string' ||
-            (m.pin.length < 4 || m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin)) || !equal(routeOf(m.token, m.host), a.route)) return close(ws, 4003, denyText)
-        const key = m.host ? guestKey(m.token) : m.token
-        const pin = digest(key + m.pin), resume = digest(m.resume)
+        // Recovery only authenticates an existing seat. It cannot create a
+        // room, claim a vacant guest slot or change a password.
+        const recovering = m.type === 'resume'
+        if (a.joinBy <= Date.now() || (!recovering && m.type !== 'join') ||
+            typeof m.host !== 'boolean' || !roomToken(m.token, !recovering && m.host) ||
+            !token(m.resume) || !equal(routeOf(m.token, !recovering && m.host), a.route))
+          return close(ws, 4003, denyText)
+        const role = m.host ? 'host' : 'guest', slot = this.room?.[role]
+        const resume = digest(m.resume)
+        if (this.room?.closed || (recovering && !slot) || (slot && !equal(slot.resume, resume)))
+          return close(ws, 4003, denyText)
+        if (!recovering && (typeof m.pin !== 'string' || m.pin.length < 4 ||
+            m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin)))
+          return close(ws, 4003, denyText)
+        const pin = recovering ? undefined : digest((m.host ? guestKey(m.token) : m.token) + m.pin)
         if (!this.room) {
-          if (!m.host) return close(ws, 4003, denyText)
+          if (!m.host || recovering) return close(ws, 4003, denyText)
           this.room = { pin, created: Date.now(), locked: false, failures: {}, generation: 0 }
         }
-        if(this.room.closed)return close(ws,4003,denyText)
-        const role = m.host ? 'host' : 'guest', slot = this.room[role]
-        if (slot && !equal(slot.resume, resume)) return close(ws, 4003, denyText)
         if (!m.host && !slot) {
           if (this.room.locked || Date.now() - this.room.created > 6 * HOUR) return close(ws, 4003, denyText)
           const allowed = allowance(this.room.failures, 'pin', 5)
           await this.persist()
           if (!allowed) return close(ws, 4003, denyText)
         }
-        if (!equal(this.room.pin, pin)) return close(ws, 4003, denyText)
+        if (!recovering && !equal(this.room.pin, pin)) return close(ws, 4003, denyText)
         this.room[role] = { id: a.id, resume, iceServers: slot?.iceServers }
         a.role = role
         ws.serializeAttachment(a)
         await this.persist()
         const old = this.session(slot?.id)
         if (old && old !== ws) close(old, 4001, 'Session replaced')
-        send(ws, { type: 'joined', locked: this.room.locked, cloud: this.cloudConfigured(), cloudRestricted: this.cloudConfigured()&&this.cloudDirect() })
+        send(ws, {
+          type: 'joined', locked: this.room.locked, canResume: true,
+          cloud: this.cloudConfigured(), cloudRestricted: this.cloudConfigured() && this.cloudDirect(),
+          uploadPending: m.host && !!this.room.cloud && !this.room.cloud.complete,
+        })
         await this.publishCloud(role)
         await this.start()
         await this.schedule()
@@ -371,6 +382,7 @@ export class Room extends DurableObject {
       const role = a.role, other = role === 'host' ? 'guest' : 'host'
       const room = this.room
       if (!room || room.closed || room[role]?.id !== a.id) return close(ws, 4001, 'Room closed')
+      if (m.type === 'probe') return send(ws, { type: 'alive' })
       if (m.type === 'leave') {
         if (role === 'host') await this.endRoom()
         else { await this.releaseGuest(); close(ws, 1000, 'Left') }

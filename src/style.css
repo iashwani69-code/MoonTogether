@@ -1150,3 +1150,9 @@ details input {
   font-size: 12px;
   pointer-events: none;
 }
+
+#resumeRoom { background: #ffb8d2; color: #24132c; min-height: 44px; }
+#resumePanel button { margin: 0; }
+#uploadStatus { margin: 6px 0; font-size: 14px; color: #ffd5e5; }
+.source { flex-wrap: wrap; }
+.source > input { max-width: 100%; min-width: 0; }

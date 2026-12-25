@@ -43,7 +43,7 @@ export function cloudControl(message,host) {
   if(!message||typeof message!=='object')return null
   const finiteTime=n=>Number.isFinite(n)&&n>=0&&n<=24*3600
   switch(message.type){
-    case 'hello': return typeof message.name==='string'?{type:'hello',name:message.name.slice(0,32)}:null
+    case 'hello': return typeof message.name==='string'?{type:'hello',name:message.name.slice(0,32),reply:message.reply===true}:null
     case 'ping':case 'pong':return Number.isFinite(message.sent)?{type:message.type,sent:message.sent,at:Date.now()}:null
     case 'buffer':return !host&&typeof message.ready==='boolean'?{type:'buffer',ready:message.ready}:null
     case 'action':return !host&&['play','pause','seek'].includes(message.op)&&finiteTime(message.time)?{type:'action',op:message.op,time:message.time}:null
