@@ -63,6 +63,9 @@ export function calls(
       !stream.getVideoTracks().length &&
       !inbound.getAudioTracks().some((t) => !t.muted)
     local.hidden = !stream.getVideoTracks().length
+    // replaceTrack(null) can leave the receiver's last decoded frame visible.
+    // Hide video immediately from the peer's explicit state, without muting audio.
+    remote.hidden = !partner
     box.classList.toggle('partner-screen', partnerScreen)
     remote.setAttribute('aria-label', partnerScreen ? 'Partner screen share' : 'Partner camera')
     el('partnerShareLabel').hidden = !partnerScreen
