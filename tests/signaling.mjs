@@ -164,6 +164,15 @@ test(
     await open(join(protectedKey), true)
     protectedHost.write({ type: 'leave' })
 
+    const customSecret = token()
+    const customPassword = 'Moon-Lake 74!'
+    const customHost = await open(join(customSecret, true, customPassword))
+    await open(join(invite(customSecret), false, 'moon-Lake 74!'), true)
+    const customGuest = await open(join(invite(customSecret), false, customPassword))
+    await customGuest.read('start')
+    await customHost.read('start')
+    customHost.write({ type: 'leave' })
+
     const full = 'x'.repeat(60000)
     for (let i = 0; i < 18; i++) other.write({ type: 'invalid', full })
     assert.equal((await once(other, 'close'))[0], 4008)

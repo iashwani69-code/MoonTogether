@@ -687,11 +687,11 @@
 <p id="intro">Watch your own movies in sync, with video calls and chat. Just the two of you, wherever you are.</p>
 <form id="entry">
 <label>Nickname<div><svg viewBox="0 0 24 24"><use href="#person"/></svg><input id="nickname" maxlength="24" placeholder="Your name" autocomplete="nickname" required pattern=".*\S.*"></div></label>
-<label>Room PIN <small>(optional)</small><div><svg viewBox="0 0 24 24"><use href="#padlock"/></svg><input type="password" id="pin" inputmode="numeric" autocomplete="off" maxlength="8" minlength="4" pattern="[0-9]{4,8}" placeholder="4–8 digits"></div></label>
+<label>Room PIN / password <small>(optional)</small><div><svg viewBox="0 0 24 24"><use href="#padlock"/></svg><input type="password" id="pin" autocomplete="off" maxlength="64" minlength="4" placeholder="Your private password"></div></label>
 <button id="create">Create room</button>
 </form>
-<button type="button" class="join-option" id="joinToggle" aria-expanded="false" aria-controls="joinEntry">Join room with an invitation</button>
-<form id="joinEntry" class="join-entry" hidden><label for="joinLink">Private invitation link</label><input id="joinLink" type="url" inputmode="url" autocomplete="off" required placeholder="https://moontogether.pages.dev/…" /><button type="submit">Open invitation</button><p id="joinError" role="status"></p></form>
+<button type="button" class="join-option" id="joinToggle" aria-expanded="false" aria-controls="joinEntry">Join room</button>
+<form id="joinEntry" class="join-entry" hidden><label for="joinNickname">Your name</label><input id="joinNickname" autocomplete="nickname" maxlength="24" required placeholder="Your name"><label for="joinLink">Room ID or private invitation link</label><input id="joinLink" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="MT1-…"><label for="joinPin">Room PIN / password</label><input id="joinPin" type="password" autocomplete="off" maxlength="64" minlength="4" placeholder="Use the host’s password"><button type="submit">Join room</button><p id="joinError" role="status"></p></form>
 <div class="hint">No account needed <i></i> No cloud uploads <i></i> No ads</div>
 </div>
 <footer class="site-credit">Crafted by Akshay Nagar</footer>
@@ -699,7 +699,7 @@
 <main id="room" hidden>
 <header><strong><img width="32" height="32" src="./logo.svg" alt="">MoonTogether</strong><span id="status" dir="auto" role="status">Connecting…</span>
 <button id="share" title="Invite your partner"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V2m-5 5 5-5 5 5M4 11v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9"/></svg>Invite</button><button id="lock" aria-pressed="false" title="Lock room to new guests"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#padlock"/></svg>Lock</button><button id="leave">Leave</button></header>
-<aside id="invitePanel" class="invite-panel" role="region" aria-label="Private room invitation" hidden><div class="invite-heading"><strong>Private invitation</strong><button id="inviteClose" type="button">Close</button></div><label for="inviteLink">Copy or share this link with only your partner. Send the PIN separately.</label><input id="inviteLink" type="text" readonly autocomplete="off" spellcheck="false"><button id="inviteCopy" type="button">Copy link</button><p id="inviteStatus" role="status"></p></aside>
+<aside id="invitePanel" class="invite-panel" role="region" aria-label="Private room invitation" hidden><div class="invite-heading"><strong>Private invitation</strong><button id="inviteClose" type="button">Close</button></div><label for="inviteLink">Copy or share this link with only your partner. Send the PIN separately.</label><input id="inviteLink" type="text" readonly autocomplete="off" spellcheck="false"><button id="inviteCopy" type="button">Copy link</button><label for="inviteRoomId">Unique Room ID (same room as the private link)</label><input id="inviteRoomId" type="text" readonly autocomplete="off" spellcheck="false"><button id="inviteCopyId" type="button">Copy room ID</button><p id="inviteStatus" role="status"></p></aside>
 <div class="layout"><section class="screen" aria-label="Watch together">
 <div id="stage">
 <video id="movie" aria-label="Shared movie" playsinline preload="auto"></video>

@@ -1085,3 +1085,5 @@ details input {
 .invite-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
 .invite-heading strong { font-size:16px; }
 .invite-panel label { font-size:12px; font-weight:400; }
+
+.invite-panel #inviteRoomId { font-family: monospace; font-size:12px; }

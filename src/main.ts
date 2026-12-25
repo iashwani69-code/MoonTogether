@@ -15,7 +15,7 @@ export function notice(s: string) {
   timer = window.setTimeout(() => (el('notice').textContent = ''), 6500)
 }
 const fragment = location.hash.slice(1)
-const host = !fragment,
+let host = !fragment,
   token = host ? createToken() : fragment
 const movie = el<HTMLVideoElement>('movie'),
   seek = input('seek')
@@ -43,7 +43,7 @@ function send(data: Record<string, unknown>) {
 }
 const messages = chat(send, () => peer),
   call = calls(send, movie)
-if (!host) {
+function configureGuestUi() {
   el('joinToggle').hidden = true
   el('joinEntry').hidden = true
   el('ready').textContent = 'Waiting for movie…'
@@ -53,6 +53,23 @@ if (!host) {
   el('create').textContent = 'Join room'
   for (const id of ['share', 'file', 'lock']) el(id).hidden = true
   input('hostOnly').disabled = true
+}
+if (!host) configureGuestUi()
+const validRoomPassword = (value: string) => !value || (value.length >= 4 && value.length <= 64 && !/[\u0000-\u001f\u007f]/.test(value))
+function toRoomId(hex: string) {
+  const bytes = hex.match(/../g)!.map(part => parseInt(part, 16))
+  return 'MT1-' + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+function parseRoomId(value: string): string {
+  if (/^[a-f0-9]{64}$/.test(value)) return value
+  if (/^MT1-[A-Za-z0-9_-]{43}$/.test(value)) {
+    const encoded = value.slice(4).replace(/-/g, '+').replace(/_/g, '/')
+    const hex = Array.from(atob(encoded + '='), ch => ch.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+    if (toRoomId(hex) === value) return hex
+  }
+  const link = new URL(value)
+  if (link.protocol !== location.protocol || link.origin !== location.origin || link.pathname !== location.pathname || link.search || !/^[a-f0-9]{64}$/.test(link.hash.slice(1))) throw Error('invalid invitation')
+  return link.hash.slice(1)
 }
 function state() {
   if (host)
@@ -269,8 +286,8 @@ el('entry').onsubmit = (e) => {
   e.preventDefault()
   if (!/^[a-f0-9]{64}$/.test(token)) return notice('Invalid invitation.')
   const pin = input('pin').value
-  if (pin && !/^\d{4,8}$/.test(pin))
-    return notice('Use 4 to 8 digits for the PIN.')
+  if (!validRoomPassword(pin))
+    return notice('Use 4 to 64 characters for your room PIN or password.')
   name = input('nickname').value.trim().slice(0, 32)
   if (!name) return notice('Enter your nickname.')
   el('home').hidden = true
@@ -371,16 +388,24 @@ el('joinToggle').onclick = () => {
 el<HTMLFormElement>('joinEntry').onsubmit = (event) => {
   event.preventDefault()
   try {
-    const link = new URL(input('joinLink').value.trim())
-    if (link.protocol !== location.protocol || link.origin !== location.origin ||
-        link.pathname !== location.pathname || link.search ||
-        !/^[a-f0-9]{64}$/.test(link.hash.slice(1))) throw Error('invalid invitation')
-    location.assign(link.href)
-    location.reload()
+    const guestName = input('joinNickname').value.trim()
+    const pin = input('joinPin').value
+    if (!guestName || !validRoomPassword(pin)) throw Error('invalid credentials')
+    const guestToken = parseRoomId(input('joinLink').value.trim())
+    host = false
+    token = guestToken
+    configureGuestUi()
+    input('nickname').value = guestName
+    input('pin').value = pin
+    // No password or room ID is saved to storage or included in the URL.
+    input('joinPin').value = ''
+    input('joinLink').value = ''
+    el<HTMLFormElement>('entry').requestSubmit()
   } catch {
-    el('joinError').textContent = 'Paste a complete private MoonTogether invitation from your partner.'
+    el('joinError').textContent = 'Enter your name, a valid Room ID or private invitation, and the host’s PIN or password.'
   }
 }
+
 async function copyInvite() {
   try {
     await navigator.clipboard.writeText(input('inviteLink').value)
@@ -393,17 +418,30 @@ async function copyInvite() {
   }
 }
 el('inviteCopy').onclick = () => { void copyInvite() }
+el('inviteCopyId').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(input('inviteRoomId').value)
+    el('inviteStatus').textContent = 'Room ID copied. Share the password separately.'
+  } catch {
+    input('inviteRoomId').focus()
+    input('inviteRoomId').select()
+    el('inviteStatus').textContent = 'Select and copy the Room ID manually.'
+  }
+}
 el('inviteClose').onclick = () => {
   el('invitePanel').hidden = true
   input('inviteLink').value = ''
+  input('inviteRoomId').value = ''
   el('inviteStatus').textContent = ''
 }
 el('share').onclick = async () => {
   if (!host) return
   if (!source || movie.readyState < 1)
     return notice('Select a playable movie first.')
-  const url = location.origin + location.pathname + '#' + (await inviteToken(token))
+  const guestToken = await inviteToken(token)
+  const url = location.origin + location.pathname + '#' + guestToken
   input('inviteLink').value = url
+  input('inviteRoomId').value = toRoomId(guestToken)
   el('invitePanel').hidden = false
   // Keep the original share action, but also display the link for manual copying.
   if (navigator.share) {

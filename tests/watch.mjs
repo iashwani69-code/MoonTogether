@@ -126,6 +126,7 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
     await p.fill('#nickname', n)
     await p.click('#create')
   }
+  await h.fill('#pin', 'Moon-Lake 74!')
   await enter(h, 'Luna')
   assert.equal(await h.locator('#room #play').evaluate(el => getComputedStyle(el).animationName), 'none')
   assert.equal(await h.locator('#home').evaluate(el => getComputedStyle(el).display), 'none')
@@ -135,6 +136,8 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
   const invite = await h.evaluate(() => navigator.clipboard.readText())
   assert.ok(invite.startsWith(url + '#'))
   assert.equal(await h.locator('#inviteLink').inputValue(), invite)
+  const roomId = await h.locator('#inviteRoomId').inputValue()
+  assert.match(roomId, /^MT1-[A-Za-z0-9_-]{43}$/)
   await h.click('#inviteClose')
   assert.equal(await h.locator('#invitePanel').isVisible(), false)
   await g.addInitScript(() => {
@@ -147,11 +150,12 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
   })
   await g.goto(url)
   await g.click('#joinToggle')
-  await g.fill('#joinLink', invite)
-  await g.click('#joinEntry button[type=submit]')
-  await g.waitForFunction(() => document.querySelector('#create')?.textContent === 'Join room')
+  await g.fill('#joinNickname', 'Sol')
+  await g.fill('#joinLink', roomId)
+  await g.fill('#joinPin', 'Moon-Lake 74!')
   const start = Date.now()
-  await enter(g, 'Sol')
+  await g.click('#joinEntry button[type=submit]')
+  await g.waitForFunction(() => !document.querySelector('#room').hidden)
   const inspect = async () => {
     for (const p of [h, g])
       console.log(
