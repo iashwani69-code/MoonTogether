@@ -1103,7 +1103,10 @@ details input {
   #home header, #home .hero, #home .site-credit { flex-shrink:0; }
   #home .hero { margin:18px auto 0; padding:0 0 18px; width:min(100%,435px); }
   #home h1 { font-size:clamp(44px,7vw,72px); margin:12px 0; }
-  #home .art { pointer-events:none; }
+  #home { background:#0c0a1d; }
+  #home .art { pointer-events:none; inset:0 auto auto 0; width:100%; height:min(100svh,650px); max-height:650px; }
+  #home:before { background:linear-gradient(180deg,#0c091c45 0%,#0c0a1d 90%); }
+  #home .art .cloud-drift, #home .art .water-ripple { will-change:auto; }
   #room, #room.theater { height:auto; min-height:100svh; overflow:visible; padding-bottom:max(20px, env(safe-area-inset-bottom)); }
   #room .layout { display:block; min-height:0; }
   #room .screen { width:100%; min-width:0; }
