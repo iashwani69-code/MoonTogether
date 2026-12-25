@@ -89,7 +89,8 @@ async function stream({ clientId, request }, key) {
     : new ReadableStream({
         async pull(controller) {
           const chunk = await read(cursor)
-          const bytes = chunk.subarray(0, end - cursor + 1)
+          // Both direct-cloud ArrayBuffers and peer-stream Uint8Arrays are valid.
+          const bytes = new Uint8Array(chunk.buffer || chunk, chunk.byteOffset || 0, chunk.byteLength).subarray(0, end - cursor + 1)
           cursor += bytes.byteLength
           controller.enqueue(bytes)
           if (cursor > end) {
