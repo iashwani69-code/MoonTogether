@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { chromium } from 'playwright'
+import { chromium, webkit, devices } from 'playwright'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 
 const bucket='moontogether-private-5274'
@@ -17,7 +17,8 @@ const ff=args=>execFileSync('ffmpeg',['-hide_banner','-loglevel','error','-y',..
 const probe=(path,args)=>JSON.parse(execFileSync('ffprobe',['-v','error',...args,'-of','json',path],{encoding:'utf8'}))
 const videoHashes=path=>probe(path,['-select_streams','v:0','-show_packets','-show_data_hash','sha256','-show_entries','packet=data_hash']).packets.map(p=>p.data_hash)
 
-test('Prepared OPFS stereo MP4 uploads through actual private-cloud workflow and guest hears center without direct WebRTC',{timeout:150000},async t=>{
+const webkitGuest=process.env.MOON_WEBKIT_GUEST==='1'
+test('Prepared OPFS stereo MP4 uploads through actual private-cloud workflow and guest hears center without direct WebRTC ('+(webkitGuest?'virtual iPhone WebKit':'mobile-sized Chromium')+')',{timeout:150000},async t=>{
   const dir=mkdtempSync(join(tmpdir(),'moon-compat-cloud-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
   const source=join(dir,'dual.mkv'),uploaded=join(dir,'uploaded.mp4')
@@ -79,8 +80,12 @@ test('Prepared OPFS stereo MP4 uploads through actual private-cloud workflow and
   const origin=(await mf.ready).origin
   const browser=await chromium.launch({executablePath:process.env.CHROME,args:['--host-resolver-rules=MAP *.storage.dev ~NOTFOUND','--autoplay-policy=no-user-gesture-required']})
   t.after(()=>browser.close())
+  const guestBrowser=webkitGuest?await webkit.launch():browser
+  if(webkitGuest)t.after(()=>guestBrowser.close())
   async function viewer(role){
-    const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
+    const page=role==='guest'&&webkitGuest
+      ?await guestBrowser.newPage({...devices['iPhone 13']})
+      :await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
     page.setDefaultTimeout(25000)
     page.on('pageerror',err=>t.diagnostic(role+' '+err.message))
     page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')t.diagnostic(role+' '+m.text().slice(0,500))})
