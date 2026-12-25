@@ -1075,3 +1075,13 @@ details input {
   .art .cloud-drift { opacity: .92; }
   .art .meteor { opacity: .65; }
 }
+
+/* Separate guest entry and a host-only, non-modal invitation panel. */
+.join-option { width:100%; min-height:44px; margin: 4px 0 12px; background:#ffffff0d; color:#ffb8d2; }
+.join-entry { display:grid; gap:8px; padding:14px; border:1px solid #ffffff26; border-radius:14px; margin-bottom:12px; background:#1d1630; }
+.join-entry input, .invite-panel input { width:100%; min-width:0; padding:10px; background:#0e0a1e; border:1px solid #ffffff35; border-radius:8px; }
+.join-entry p, .invite-panel p { font-size:12px; color:#ffc0d7; }
+.invite-panel { position:fixed; top:max(66px,env(safe-area-inset-top)); right:12px; z-index:70; width:min(360px,calc(100vw - 24px)); padding:14px; background:#21192f; border:1px solid #ffffff45; border-radius:14px; display:grid; gap:10px; box-shadow:0 8px 24px #0006; }
+.invite-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.invite-heading strong { font-size:16px; }
+.invite-panel label { font-size:12px; font-weight:400; }

@@ -134,6 +134,9 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
   await h.click('#share')
   const invite = await h.evaluate(() => navigator.clipboard.readText())
   assert.ok(invite.startsWith(url + '#'))
+  assert.equal(await h.locator('#inviteLink').inputValue(), invite)
+  await h.click('#inviteClose')
+  assert.equal(await h.locator('#invitePanel').isVisible(), false)
   await g.addInitScript(() => {
     window.WebSocket = class extends WebSocket {
       constructor(url) {

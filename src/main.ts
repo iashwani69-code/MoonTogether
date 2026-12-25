@@ -44,6 +44,8 @@ function send(data: Record<string, unknown>) {
 const messages = chat(send, () => peer),
   call = calls(send, movie)
 if (!host) {
+  el('joinToggle').hidden = true
+  el('joinEntry').hidden = true
   el('ready').textContent = 'Waiting for movie…'
   el('countdown').hidden = true
   el('headline').textContent = 'Your movie date awaits.'
@@ -360,22 +362,56 @@ input('file').onchange = async () => {
   el('ready').textContent = 'Checking movie…'
   movie.onloadeddata = () => (el('ready').textContent = 'Movie ready')
 }
-el('share').onclick = async () => {
-  if (!source || movie.readyState < 1)
-    return notice('Select a playable movie first.')
-  const url =
-    location.origin + location.pathname + '#' + (await inviteToken(token))
+el('joinToggle').onclick = () => {
+  const entry = el('joinEntry')
+  entry.hidden = !entry.hidden
+  el('joinToggle').setAttribute('aria-expanded', String(!entry.hidden))
+  if (!entry.hidden) input('joinLink').focus()
+}
+el<HTMLFormElement>('joinEntry').onsubmit = (event) => {
+  event.preventDefault()
   try {
-    if (navigator.share) await navigator.share({ url, title: 'MoonTogether' })
-    else {
-      await navigator.clipboard.writeText(url)
-      notice('Private invitation copied.')
-    }
-  } catch (e) {
-    if ((e as Error).name !== 'AbortError')
-      prompt('Copy private invitation', url)
+    const link = new URL(input('joinLink').value.trim())
+    if (link.protocol !== location.protocol || link.origin !== location.origin ||
+        link.pathname !== location.pathname || link.search ||
+        !/^[a-f0-9]{64}$/.test(link.hash.slice(1))) throw Error('invalid invitation')
+    location.assign(link.href)
+    location.reload()
+  } catch {
+    el('joinError').textContent = 'Paste a complete private MoonTogether invitation from your partner.'
   }
 }
+async function copyInvite() {
+  try {
+    await navigator.clipboard.writeText(input('inviteLink').value)
+    el('inviteStatus').textContent = 'Private invitation copied.'
+    notice('Private invitation copied.')
+  } catch {
+    input('inviteLink').focus()
+    input('inviteLink').select()
+    el('inviteStatus').textContent = 'Select and copy this link manually.'
+  }
+}
+el('inviteCopy').onclick = () => { void copyInvite() }
+el('inviteClose').onclick = () => {
+  el('invitePanel').hidden = true
+  input('inviteLink').value = ''
+  el('inviteStatus').textContent = ''
+}
+el('share').onclick = async () => {
+  if (!host) return
+  if (!source || movie.readyState < 1)
+    return notice('Select a playable movie first.')
+  const url = location.origin + location.pathname + '#' + (await inviteToken(token))
+  input('inviteLink').value = url
+  el('invitePanel').hidden = false
+  // Keep the original share action, but also display the link for manual copying.
+  if (navigator.share) {
+    try { await navigator.share({ url, title: 'MoonTogether' }) }
+    catch (e) { if ((e as Error).name !== 'AbortError') await copyInvite() }
+  } else await copyInvite()
+}
+
 el('leave').onclick = () => {
   session?.close()
   history.replaceState(null, '', location.pathname)
