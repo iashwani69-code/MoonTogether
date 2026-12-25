@@ -59,11 +59,29 @@ test('Opt-in host OPFS stereo preparation selects one language, copies H264 and 
     navigator.storage.estimate=async()=>({quota:1024,usage:0})
   })
   await h.click('#compatPrepare')
-  await h.waitForFunction(()=>/Not enough temporary browser disk space/.test(document.querySelector('#compatStatus').textContent))
+  await h.waitForFunction(()=>document.querySelector('#compatCancel').hidden&&/Not enough temporary browser disk space/.test(document.querySelector('#compatStatus').textContent))
   assert.equal(await h.evaluate(()=>sessionStorage.getItem('moontogether.compatibility.v1')),null)
   await h.evaluate(()=>{navigator.storage.estimate=window.originalStorageEstimate})
+  // Slow only disk writes in this cancellation exercise, not the actual
+  // successful preparation or decoder. A cancelled copy must not remain.
+  await h.evaluate(()=>{
+    const prototype=FileSystemWritableFileStream.prototype
+    window.originalCompatDiskWrite=prototype.write
+    prototype.write=async function(...args){await new Promise(r=>setTimeout(r,100));return window.originalCompatDiskWrite.apply(this,args)}
+  })
   await h.click('#compatPrepare')
-  await h.waitForFunction(()=>/Stereo copy prepared|failed|cannot|unavailable|exceed|permission|enough|stopped/i.test(document.querySelector('#compatStatus').textContent),{},{timeout:60000})
+  await h.waitForFunction(()=>/Preparing stereo copy/.test(document.querySelector('#compatStatus').textContent))
+  await h.click('#compatCancel')
+  await h.waitForFunction(()=>document.querySelector('#compatCancel').hidden&&/Preparation cancelled/i.test(document.querySelector('#compatStatus').textContent))
+  assert.equal(await h.evaluate(()=>sessionStorage.getItem('moontogether.compatibility.v1')),null)
+  await h.waitForFunction(async()=>{
+    const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('moontogether-stereo-compat-v1')
+    for await(const name of dir.keys())if(name.startsWith('mtc-'))return false
+    return true
+  })
+  await h.evaluate(()=>{FileSystemWritableFileStream.prototype.write=window.originalCompatDiskWrite})
+  await h.click('#compatPrepare')
+  await h.waitForFunction(()=>document.querySelector('#compatCancel').hidden&&/Stereo copy prepared|failed|cannot|unavailable|exceed|permission|enough|stopped/i.test(document.querySelector('#compatStatus').textContent),{},{timeout:60000})
   assert.match(await h.locator('#compatStatus').textContent(),/Stereo copy prepared/)
   await h.waitForFunction(()=>document.querySelector('#movie').readyState>=2)
   const {marker,base64}=await h.evaluate(async()=>{

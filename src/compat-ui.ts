@@ -115,6 +115,7 @@ export function bindCompatibility(options: {
     const track = tracks.find(t=>t.supported && String(t.index)===audio.value)
     if (!file || !room || !track || !options.canPrepare() || working) return
     const { controller, request } = begin()
+    message('Starting local stereo preparation…')
     let prepared: File | undefined
     try {
       const module = await load()
