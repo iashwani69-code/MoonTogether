@@ -462,7 +462,7 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
       )
     await h.click('#play')
     await g.waitForFunction(() => movie.paused)
-    await h.locator('summary').first().click()
+    await h.getByText('Viewing settings', { exact: true }).click()
     if (!process.env.SOURCE) {
       await h.check('#duck')
       await h.waitForFunction(() => movie.volume < 0.25)

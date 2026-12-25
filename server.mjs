@@ -30,6 +30,8 @@ const mime = {
   '.woff2': 'font/woff2',
   '.ico': 'image/x-icon',
   '.json': 'application/json',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8',
 }
 const headers = {
   'Content-Security-Policy':
@@ -56,6 +58,7 @@ const server = createServer((req, res) => {
   if (!stat?.isFile()) return end(404)
   res.writeHead(200, {
     ...headers,
+    ...(path === '/compat-aac-worker.js' ? { 'Content-Security-Policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'none'; object-src 'none'" } : {}),
     'Content-Type': type,
     'Content-Length': stat.size,
   })

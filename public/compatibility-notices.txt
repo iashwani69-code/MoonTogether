@@ -1,0 +1,51 @@
+MoonTogether optional stereo compatibility: third-party source and license notices
+
+Mediabunny and @mediabunny/aac-encoder 1.66.8
+Copyright (c) Vanilagy and contributors. Mozilla Public License 2.0.
+License texts: ./compat-licenses/mediabunny.txt and ./compat-licenses/aac-encoder.txt
+Exact corresponding TypeScript/C source archives (same server as this application):
+  ./compat-sources/mediabunny-1.66.8.tgz
+  ./compat-sources/aac-encoder-1.66.8.tgz
+Full upstream project at release commit:
+https://github.com/Vanilagy/mediabunny/tree/4a470008c6ec73c0ae614d7446e84374f78770ac
+
+The optional AAC worker includes FFmpeg (https://ffmpeg.org), licensed under
+GNU LGPL version 2.1 or later. This application does not own FFmpeg.
+License and upstream attribution:
+  ./compat-licenses/ffmpeg/COPYING.LGPLv2.1
+  ./compat-licenses/ffmpeg/LICENSE.md
+Exact FFmpeg corresponding source:
+  ./compat-sources/ffmpeg-60a2818.tar.gz
+  commit 60a2818f76dcd1fee3155b1791304af104a0fc1b, unmodified per upstream
+  archive sha256 50cac4cd224ec15e613b2180e654466a2ee25f86dde77c88228b80cda69f7351
+
+Technical provenance and reconstruction:
+https://github.com/Vanilagy/mediabunny/blob/4a470008c6ec73c0ae614d7446e84374f78770ac/packages/aac-encoder/README.md
+The maintainer specifies Emscripten 4.0.21, commit d6f42310010ddec0753a69bab01a4b33aae255b7,
+the exact configure and link flags, and the released WASM sha256:
+023cd419e4cf6d95ca3342f0d5b5e0ee3678bef3c393bc1bf7a8fa94f2a33b0f.
+No GPL or nonfree components are enabled according to upstream.
+Those build instructions, C bridge, worker TypeScript, and licenses are also
+included in the exact AAC package archive above. The full upstream project
+contains the package bundling scripts and lock file. To rebuild with a modified
+FFmpeg: check out the exact source commit listed above, change the FFmpeg
+sources as desired, follow the configure and emcc bridge steps in the README
+using Emscripten 4.0.21, then run the upstream package build. The resulting
+mediabunny-aac-encoder.worker.js is the replacement for /compat-aac-worker.js.
+The application loads that worker separately at the same-origin URL without
+a runtime integrity restriction preventing replacement; the build-time check
+matches the unmodified official distribution only. A local installation can
+replace the worker asset after building to use the modified library.
+Official worker sha256:
+d4e60010ff12b0ebc1c06e6866b1183542b36498396e6a1a1f94d992b5c0d968
+https://github.com/Vanilagy/mediabunny/releases/tag/v1.66.8
+
+Recipients may modify the LGPL library for their own use and reverse engineer
+the combined work for debugging such modifications, as provided by LGPL 2.1.
+No MoonTogether terms restrict these LGPL rights. The app and worker are
+separate files. Preserve these notices, source downloads and the original
+license texts when redistributing. Build checks fail rather than serving
+unverified or missing source archives from this branch.
+
+Technical implementation only: a full legal review, including any applicable
+codec patent obligations of commercial distribution, is outside this work.

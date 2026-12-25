@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "node --test tests/*.mjs",
-    "build": "tsc && vite build --base=./",
+    "build": "tsc && vite build --base=./ && node scripts/copy-compat-assets.mjs",
     "start": "node server.mjs",
     "test:cloudflare": "MOON_CLOUDFLARE_TEST=1 node --test tests/signaling.mjs",
     "test:cloudflare-assets": "MOON_CLOUDFLARE_TEST=1 MOON_WRANGLER_TEST=1 node --test tests/signaling.mjs"
@@ -23,7 +23,9 @@
   },
   "homepage": "https://github.com/iashwani69-code/MoonTogether#readme",
   "dependencies": {
+    "@mediabunny/aac-encoder": "1.66.8",
     "image-size": "^2.4.0",
+    "mediabunny": "1.66.8",
     "ws": "^8.23.4"
   },
   "devDependencies": {
