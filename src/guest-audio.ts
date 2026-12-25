@@ -185,7 +185,13 @@ export function bindGuestAudio(video: HTMLVideoElement, isGuest: () => boolean) 
   }
   select.onchange=update
   function volume() {
-    if(gain && context) gain.gain.setTargetAtTime(initialMuted?0:video.volume,context.currentTime,.01)
+    if(!gain || !context)return
+    const level=initialMuted?0:video.volume, now=context.currentTime
+    gain.gain.cancelScheduledValues(now)
+    // A disconnected/idle audio graph may not advance its AudioParam ramp.
+    // Apply immediately while paused or empty; ramp only audible changes.
+    if(video.paused || !nodes.size)gain.gain.value=level
+    else gain.gain.setTargetAtTime(level,now,.01)
   }
   function restart() {
     stopNodes()
@@ -196,6 +202,7 @@ export function bindGuestAudio(video: HTMLVideoElement, isGuest: () => boolean) 
     if(video.paused || video.seeking || video.readyState<2 || document.hidden) return
     if(streamUrl(video)!==source) {reset();return}
     const ctx=context, out=gain!, controller=operation, track=chosen, id=epoch
+    volume() // latest native volume and existing call duck before scheduling
     rate=video.playbackRate
     if(!Number.isFinite(rate)||rate<.75||rate>1.25){fail(Error('Unsupported movie playback rate.'));return}
     anchor=ctx.currentTime+.06-video.currentTime/rate
