@@ -16,15 +16,21 @@ type Options = {
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 export const createToken = () => hex(crypto.getRandomValues(new Uint8Array(32)))
-export async function inviteToken(hostSecret: string) {
+export const createHostToken = () => 'v2-' + createToken()
+async function hashToken(value: string) {
   return hex(
     new Uint8Array(
       await crypto.subtle.digest(
         'SHA-256',
-        new TextEncoder().encode(hostSecret),
+        new TextEncoder().encode(value),
       ),
     ),
   )
+}
+
+export async function inviteToken(hostSecret: string) {
+  const digest = await hashToken(hostSecret)
+  return hostSecret.startsWith('v2-') ? 'v2-' + digest.slice(0,20) : digest
 }
 
 export function connect(opts: Options) {
@@ -35,7 +41,7 @@ export function connect(opts: Options) {
   // Route to one Durable Object without sending the guest or host token in the URL.
   const routeUrl = (async () => {
     const url = new URL(baseUrl)
-    url.searchParams.set('room', await inviteToken(host ? await inviteToken(token) : token))
+    url.searchParams.set('room', await hashToken(host ? await inviteToken(token) : token))
     return url.href
   })()
   let socket: WebSocket
@@ -46,6 +52,7 @@ export function connect(opts: Options) {
   let locked: boolean | undefined
   let retryTimer = 0
   let watchdog = 0
+  let peerAttempts = 0
   let pending: RTCIceCandidateInit[] = []
 
   function send(data: object) {
@@ -67,13 +74,14 @@ export function connect(opts: Options) {
   function restart(pc: RTCPeerConnection) {
     if (pc !== peer) return
     reset()
-    status('Reconnecting peers…')
+    status(peerAttempts >= 2 ? 'Direct connection unavailable · retrying' : 'Reconnecting peers…')
     send({ type: 'restart' })
   }
 
   async function begin(iceServers: RTCIceServer[]) {
     reset()
-    status('Connecting peers…')
+    peerAttempts++
+    status(peerAttempts >= 3 ? 'Direct connection unavailable · retrying' : 'Connecting peers…')
     const pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' })
     peer = pc
     watchdog = window.setTimeout(() => restart(pc), 30000)
@@ -114,6 +122,7 @@ export function connect(opts: Options) {
         ) {
           opened = true
           window.clearTimeout(watchdog)
+          peerAttempts = 0
           status('Connected')
           opts.ready(control, media, pc)
         }
@@ -147,6 +156,7 @@ export function connect(opts: Options) {
       return
     }
     if (m.type === 'departed') {
+      peerAttempts = 0
       reset()
       locked = true
       status('Guest left · room locked')
@@ -154,6 +164,7 @@ export function connect(opts: Options) {
       return
     }
     if (m.type === 'away') {
+      peerAttempts = 0
       reset()
       status(host ? 'Waiting for guest' : 'Waiting for host')
       return
