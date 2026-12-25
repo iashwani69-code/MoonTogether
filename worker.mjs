@@ -18,7 +18,7 @@ const guestKey = value => {
 const routeOf = (secret, host) => digest(host ? guestKey(secret) : secret)
 const denyText = 'Invalid invitation or PIN, room unavailable or locked'
 const securityHeaders = {
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://moontogether-private-5274.t3.storage.dev; media-src 'self' blob:; img-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://moontogether-private-5274.t3.storage.dev; media-src 'self' blob:; img-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
   'Referrer-Policy': 'no-referrer',
   'Permissions-Policy': 'microphone=(self), camera=(self), geolocation=(), display-capture=(self)',
   'X-Content-Type-Options': 'nosniff',

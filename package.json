@@ -23,7 +23,9 @@
   },
   "homepage": "https://github.com/iashwani69-code/MoonTogether#readme",
   "dependencies": {
+    "@mediabunny/aac-encoder": "1.66.8",
     "image-size": "^2.4.0",
+    "mediabunny": "1.66.8",
     "ws": "^8.23.4"
   },
   "devDependencies": {

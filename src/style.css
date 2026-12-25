@@ -1156,3 +1156,10 @@ details input {
 #uploadStatus { margin: 6px 0; font-size: 14px; color: #ffd5e5; }
 .source { flex-wrap: wrap; }
 .source > input { max-width: 100%; min-width: 0; }
+
+/* Optional stereo compatibility; avoid overflow on mobile widths. */
+#compatPanel { max-width: 100%; padding: .65rem; font-size: .85rem; text-align:left; }
+#compatPanel summary { cursor:pointer; }
+#compatPanel p { overflow-wrap:anywhere; }
+#compatPanel select, #compatPanel input { max-width:100%; min-width:0; }
+#compatPanel .row { flex-wrap:wrap; }

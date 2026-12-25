@@ -1,0 +1,20 @@
+MoonTogether optional stereo-compatibility libraries (experimental branch)
+
+Mediabunny 1.66.8 and @mediabunny/aac-encoder 1.66.8
+Copyright (c) Vanilagy and contributors, Mozilla Public License 2.0.
+Project and corresponding source: https://github.com/Vanilagy/mediabunny
+License: https://www.mozilla.org/MPL/2.0/
+Exact integrity-locked upstream package archives:
+https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.8.tgz
+https://registry.npmjs.org/@mediabunny/aac-encoder/-/aac-encoder-1.66.8.tgz
+
+The AAC extension's WASM worker incorporates FFmpeg AAC encoder components.
+FFmpeg licensing, including LGPL v2.1+, is described in the upstream package's
+licenses/ffmpeg/LICENSE.md and https://ffmpeg.org/legal.html.
+The upstream extension includes build instructions and source:
+https://github.com/Vanilagy/mediabunny/tree/main/packages/aac-encoder
+
+This branch is an isolated experiment, not yet approved for distribution.
+Before any public deployment, verify exact-version corresponding source/build
+and redistribution/relinking obligations for the WASM worker and deliver all
+required notices and license texts. Do not treat this note alone as compliance.

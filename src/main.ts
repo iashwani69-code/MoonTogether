@@ -5,6 +5,7 @@ import { setupMedia } from './media'
 import { attachCloudSource } from './cloud-client'
 import { chat } from './chat'
 import { calls } from './calls'
+import { bindCompatibility } from './compat-ui'
 
 export function el<T extends HTMLElement = HTMLButtonElement>(id: string) {
   return document.getElementById(id) as T
@@ -26,6 +27,7 @@ let dc: RTCDataChannel | undefined, pc: RTCPeerConnection | undefined
 let cloudActive = false, cloudPeer = false, cloudAvailable = false, cloudRestricted = false
 let cloudUpload: AbortController | undefined
 let cloudPlayback: AbortController | undefined
+let compatControls: ReturnType<typeof bindCompatibility> | undefined
 function cloudCleanup() {
   cloudPlayback?.abort()
   cloudPlayback = undefined
@@ -65,7 +67,7 @@ function configureGuestUi() {
   el('headline').textContent = 'Your movie date awaits.'
   el('intro').textContent = 'Choose a nickname to watch together.'
   el('create').textContent = 'Join room'
-  for (const id of ['share', 'file', 'lock']) el(id).hidden = true
+  for (const id of ['share', 'file', 'lock', 'compatPanel']) el(id).hidden = true
   input('hostOnly').disabled = true
 }
 if (!host) configureGuestUi()
@@ -381,6 +383,7 @@ function updateUploadControls() {
   el('cloudUpload').textContent = uploadPending ? 'Resume upload' : 'Upload privately to cloud'
   el('cloudCancel').hidden = !cloudUpload
   input('cloudAccessCode').hidden = !allowed || !source || !cloudRestricted || !!cloudUpload
+  compatControls?.update()
 }
 
 function startMedia(media: RTCDataChannel) {
@@ -441,6 +444,7 @@ async function enterRoom(saved?: RoomSession, end = false) {
       }
       if (pending && !cloudUpload)
         uploadStatus(source ? 'Upload paused. Resume when connected.' : 'Select the same movie to resume your private upload.')
+      compatControls?.update()
     },
     cloudAvailable(available, restricted) {
       cloudAvailable = available
@@ -510,6 +514,7 @@ async function enterRoom(saved?: RoomSession, end = false) {
       }
       el('status').textContent = s
       if (s === 'Room closed or reservation expired.') {
+        compatControls?.discard()
         el('home').hidden = false
         el('room').hidden = true
         el('entry').hidden = false
@@ -529,6 +534,7 @@ async function enterRoom(saved?: RoomSession, end = false) {
       call.close()
       clearInterval(countdown)
       if (!locked) {
+        compatControls?.discard()
         if (seat || saved) forgetRoom()
         seat = undefined
         session = undefined
@@ -570,15 +576,13 @@ async function enterRoom(saved?: RoomSession, end = false) {
   })
   if (end) leaveRoom()
 }
-input('file').onchange = async () => {
-  const f = input('file').files?.[0]
-  if (!f) return
+async function selectMovie(f: File): Promise<boolean> {
   if (
     !f.size ||
     f.size > 10 * 1024 ** 3 ||
     !/\.(mov|mp4|mkv|webm|m4v)$/i.test(f.name)
   )
-    return notice('Select an MP4, MOV, MKV or WebM up to 10 GiB.')
+    { notice('Select an MP4, MOV, MKV or WebM up to 10 GiB.'); return false }
   const bytes = new Uint8Array(await f.slice(0, 32).arrayBuffer())
   if (
     !(
@@ -591,21 +595,35 @@ input('file').onchange = async () => {
       String.fromCharCode(...bytes.slice(4, 8)),
     )
   )
-    return notice('Unrecognized video container.')
-  if (cloudUpload || (dc && source && !uploadPending)) return
+    { notice('Unrecognized video container.'); return false }
+  if (cloudUpload || (dc && source && !uploadPending)) return false
   if (source && movie.src.startsWith('blob:')) URL.revokeObjectURL(movie.src)
   source = f
   updateUploadControls()
   if (uploadPending) uploadStatus('Movie selected. Resume to verify the file and continue uploading.')
   // Reselecting a partial upload must not replace a playable cloud source.
-  if (cloudActive) return
+  if (cloudActive) return true
   movie.dataset.local = 'true'
   movie.src = URL.createObjectURL(f)
   movie.load()
   el('ready').textContent = 'Checking movie…'
   movie.onloadeddata = () => (el('ready').textContent = 'Movie ready')
   if (mediaChannel) startMedia(mediaChannel)
+  return true
 }
+input('file').onchange = async () => {
+  const f = input('file').files?.[0]
+  if (!f) return
+  compatControls?.reset()
+  await selectMovie(f)
+}
+compatControls = bindCompatibility({
+  host: () => host,
+  room: () => seat?.invitation,
+  canPrepare: () => !!(host && session && seat && !leaving && !source && !cloudUpload && !cloudActive && !uploadPending),
+  canResume: () => !!(host && session && seat && !leaving && !source && !cloudUpload && (!cloudActive || uploadPending)),
+  select: selectMovie,
+})
 el('cloudUpload').onclick = async () => {
   if (!source || !host || !cloudAvailable || cloudUpload || !session) return
   const code = input('cloudAccessCode').value
@@ -748,6 +766,7 @@ function stopViewing() {
   movie.removeAttribute('data-local')
   movie.load()
   source = null
+  compatControls?.reset()
   input('file').value = input('pin').value = input('cloudAccessCode').value = ''
   el('inviteClose').click()
   uploadStatus()
@@ -772,6 +791,7 @@ function leaveRoom() {
     return
   }
   leaving = true
+  compatControls?.discard()
   forgetRoom()
   seat = undefined
   el('leave').disabled = true
