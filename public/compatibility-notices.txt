@@ -14,6 +14,8 @@ licenses/ffmpeg/LICENSE.md and https://ffmpeg.org/legal.html.
 The upstream extension includes build instructions and source:
 https://github.com/Vanilagy/mediabunny/tree/main/packages/aac-encoder
 
+Build includes the exact pinned worker as /compat-aac-worker.js and copies the upstream license texts to /compat-licenses/. Its WebAssembly policy is limited to the worker response. The application document retains its existing CSP.
+
 This branch is an isolated experiment, not yet approved for distribution.
 Before any public deployment, verify exact-version corresponding source/build
 and redistribution/relinking obligations for the WASM worker and deliver all

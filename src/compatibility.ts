@@ -84,7 +84,9 @@ export async function inspectCompatibility(file: File, signal: AbortSignal): Pro
       const channels = await track.getNumberOfChannels()
       const codec = await track.getCodec()
       const languageLabel = language === 'eng' ? 'English' : language === 'hin' ? 'Hindi' : language
-      const label = (await track.getName()) || (languageLabel === 'und' ? 'Audio ' + (index + 1) : languageLabel)
+      const name = await track.getName()
+      const languageName = languageLabel === 'und' ? 'Audio ' + (index + 1) : languageLabel
+      const label = name ? name + (languageLabel === 'und' ? '' : ' (' + languageName + ')') : languageName
       return { index, label, codec: codec || 'unknown', channels,
         supported: codec === 'aac' && await track.canDecode() }
     }))
@@ -138,6 +140,10 @@ export async function prepareCompatibility(
     checkAbort(signal)
     if (!(await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate: 192000 }))) {
       // A pinned, locally bundled fallback, never a browser-side CDN download.
+      // Isolate the only WebAssembly permission to the self-hosted worker's
+      // response CSP. The main page retains its existing script policy.
+      Reflect.set(globalThis, Symbol.for('@mediabunny/aac-encoder:workerUrl'),
+        new URL('./compat-aac-worker.js', location.href).href)
       const { registerAacEncoder } = await import('@mediabunny/aac-encoder')
       registerAacEncoder()
       if (!(await canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate: 192000 })))

@@ -29,6 +29,11 @@ test('Opt-in host OPFS stereo preparation selects one language, copies H264 and 
     if(i===99)throw Error('test server did not start')
     await new Promise(r=>setTimeout(r,100))
   }
+  const documentPolicy=(await fetch(origin)).headers.get('Content-Security-Policy')
+  const workerPolicy=(await fetch(origin+'/compat-aac-worker.js')).headers.get('Content-Security-Policy')
+  assert.ok(documentPolicy&&!documentPolicy.includes('wasm-unsafe-eval'))
+  assert.ok(workerPolicy?.includes("'wasm-unsafe-eval'"))
+  assert.ok(!workerPolicy.includes("'unsafe-eval'"))
   const browser=await chromium.launch({executablePath:process.env.CHROME,args:['--disable-features=WebRtcHideLocalIpsWithMdns','--autoplay-policy=no-user-gesture-required']});t.after(()=>browser.close())
   const h=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
   const g=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true})
@@ -49,6 +54,14 @@ test('Opt-in host OPFS stereo preparation selects one language, copies H264 and 
   assert.match(await h.locator('#compatAudio option').nth(0).textContent(),/English|eng/i)
   assert.match(await h.locator('#compatAudio option').nth(1).textContent(),/Hindi|hin/i)
   await h.selectOption('#compatAudio','1')
+  await h.evaluate(()=>{
+    window.originalStorageEstimate=navigator.storage.estimate.bind(navigator.storage)
+    navigator.storage.estimate=async()=>({quota:1024,usage:0})
+  })
+  await h.click('#compatPrepare')
+  await h.waitForFunction(()=>/Not enough temporary browser disk space/.test(document.querySelector('#compatStatus').textContent))
+  assert.equal(await h.evaluate(()=>sessionStorage.getItem('moontogether.compatibility.v1')),null)
+  await h.evaluate(()=>{navigator.storage.estimate=window.originalStorageEstimate})
   await h.click('#compatPrepare')
   await h.waitForFunction(()=>/Stereo copy prepared|failed|cannot|unavailable|exceed|permission|enough|stopped/i.test(document.querySelector('#compatStatus').textContent),{},{timeout:60000})
   assert.match(await h.locator('#compatStatus').textContent(),/Stereo copy prepared/)
@@ -109,5 +122,9 @@ test('Opt-in host OPFS stereo preparation selects one language, copies H264 and 
   await h.waitForFunction(()=>!document.querySelector('#movie').paused)
   await h.click('#leave')
   await h.waitForFunction(()=>sessionStorage.getItem('moontogether.compatibility.v1')===null)
+  await h.waitForFunction(async name=>{
+    try { const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle('moontogether-stereo-compat-v1'); await dir.getFileHandle(name); return false }
+    catch { return true }
+  },marker.name)
   t.diagnostic('Prepared one selected language, all original video packet hashes identical, guest heard center, same OPFS file restored without reprocessing.')
 })
