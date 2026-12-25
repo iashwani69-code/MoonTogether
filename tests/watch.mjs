@@ -109,6 +109,24 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
       }
     })
   await h.goto(url)
+  // Responsive browser viewport checks (not physical device or TV certification).
+  await h.click('#joinToggle')
+  for (const [width, height] of [[320,568],[390,844],[844,390],[768,1024],[1024,768],[1440,900],[1920,1080],[3840,2160]]) {
+    await h.setViewportSize({ width, height })
+    const result = await h.evaluate(() => {
+      const overflow = document.documentElement.scrollWidth > innerWidth + 1
+      const selectors = ['#entry','#create','#joinToggle','#joinEntry','#joinNickname','#joinLink','#joinPin','#joinEntry button[type=submit]']
+      return { overflow, clipped: selectors.filter(selector => {
+        const e = document.querySelector(selector), r=e?.getBoundingClientRect()
+        return !r || r.width <= 0 || r.left < -1 || r.right > innerWidth + 1
+      }) }
+    })
+    assert.equal(result.overflow, false, 'horizontal overflow at ' + width + 'x' + height)
+    assert.deepEqual(result.clipped, [], 'clipped controls at ' + width + 'x' + height)
+    console.log('Responsive landing + Join checked', width + 'x' + height)
+  }
+  await h.setViewportSize({ width: 1440, height: 900 })
+  await h.click('#joinToggle')
   // Keep decorative animation off for reduced-motion users and out of the movie room.
   assert.equal(await h.locator('.meteor').count(), 3)
   assert.ok(await h.locator('.water-ripple').count() > 5)
