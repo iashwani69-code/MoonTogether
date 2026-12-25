@@ -1,5 +1,5 @@
 import { bindTracks } from './tracks'
-import { connect, createToken, inviteToken } from './rtc'
+import { connect, createHostToken, inviteToken } from './rtc'
 import { setupMedia } from './media'
 import { chat } from './chat'
 import { calls } from './calls'
@@ -16,7 +16,7 @@ export function notice(s: string) {
 }
 const fragment = location.hash.slice(1)
 let host = !fragment,
-  token = host ? createToken() : fragment
+  token = host ? createHostToken() : fragment
 const movie = el<HTMLVideoElement>('movie'),
   seek = input('seek')
 bindTracks(movie, notice)
@@ -59,19 +59,37 @@ function configureGuestUi() {
 }
 if (!host) configureGuestUi()
 const validRoomPassword = (value: string) => (value.length >= 4 && value.length <= 64 && !/[\u0000-\u001f\u007f]/.test(value))
+const shortAlphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const guestTokenValid = (value: string) => /^(?:[a-f0-9]{64}|v2-[a-f0-9]{20})$/.test(value)
+const hostTokenValid = (value: string) => /^(?:[a-f0-9]{64}|v2-[a-f0-9]{64})$/.test(value)
 function toRoomId(hex: string) {
+  if (hex.startsWith('v2-')) {
+    let n = BigInt('0x' + hex.slice(3))
+    let code = ''
+    for (let i = 0; i < 16; i++) {
+      code = shortAlphabet[Number(n & 31n)] + code
+      n >>= 5n
+    }
+    return code.match(/.{4}/g)!.join('-')
+  }
   const bytes = hex.match(/../g)!.map(part => parseInt(part, 16))
   return 'MT1-' + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 function parseRoomId(value: string): string {
-  if (/^[a-f0-9]{64}$/.test(value)) return value
+  if (guestTokenValid(value)) return value
+  const short = value.toUpperCase().replace(/[-\s]/g,'').replace(/O/g,'0').replace(/[IL]/g,'1')
+  if (short.length === 16 && [...short].every(ch => shortAlphabet.includes(ch))) {
+    let n = 0n
+    for (const ch of short) n = (n << 5n) | BigInt(shortAlphabet.indexOf(ch))
+    return 'v2-' + n.toString(16).padStart(20,'0')
+  }
   if (/^MT1-[A-Za-z0-9_-]{43}$/.test(value)) {
     const encoded = value.slice(4).replace(/-/g, '+').replace(/_/g, '/')
     const hex = Array.from(atob(encoded + '='), ch => ch.charCodeAt(0).toString(16).padStart(2, '0')).join('')
     if (toRoomId(hex) === value) return hex
   }
   const link = new URL(value)
-  if (link.protocol !== location.protocol || link.origin !== location.origin || link.pathname !== location.pathname || link.search || !/^[a-f0-9]{64}$/.test(link.hash.slice(1))) throw Error('invalid invitation')
+  if (link.protocol !== location.protocol || link.origin !== location.origin || link.pathname !== location.pathname || link.search || !guestTokenValid(link.hash.slice(1))) throw Error('invalid invitation')
   return link.hash.slice(1)
 }
 function state() {
@@ -287,7 +305,7 @@ function disconnect() {
 let session: ReturnType<typeof connect>
 el('entry').onsubmit = (e) => {
   e.preventDefault()
-  if (!/^[a-f0-9]{64}$/.test(token)) return notice('Invalid invitation.')
+  if (!(host ? hostTokenValid(token) : guestTokenValid(token))) return notice('Invalid invitation.')
   let pin = input('pin').value
   if (host && !pin) {
     pin = 'MT-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('')
