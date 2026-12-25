@@ -59,3 +59,7 @@ flowchart LR
 ```
 
 [Architecture](ARCHITECTURE.md) · [Progress](PROGRESS.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Audit](SECURITY_REPORT.md) · [License](LICENSE)
+
+### Neutral public URL (Cloudflare Pages)
+
+After the `moontogether` Worker has been deployed with the `Room` namespace, create a separate **Pages** project named `moontogether` if available, selecting this repository only. Production branch: `main`; root directory: `pages`; build command: `npm run build`; output directory: `dist`. Its `wrangler.jsonc` binds the existing SQLite room namespace from the Worker. No other Worker or the account-wide workers.dev name needs to change. The intended public address is `https://moontogether.pages.dev/`. Pages previews deliberately reject room creation instead of touching production room state. Only `/signal` and `/health` invoke Pages Functions; movie files never pass through Pages, and the existing Worker link remains a fallback. Verify project-name availability and live room behavior before promising the address.

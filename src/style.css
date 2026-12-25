@@ -1028,3 +1028,13 @@ details input {
   animation: none !important;
   transition: none !important;
 }
+
+/* Quiet acknowledgement, outside the watch room. */
+.site-credit {
+  font-size: 10px;
+  letter-spacing: .035em;
+  color: #e7d7ed;
+  opacity: .68;
+  text-align: right;
+  padding: 4px 0 max(0px, env(safe-area-inset-bottom));
+}
