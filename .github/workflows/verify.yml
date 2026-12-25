@@ -20,7 +20,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npx playwright install --with-deps chromium --only-shell
       - run: npx playwright install --with-deps webkit
-      - run: npm run build && npm test
+      - run: npm run build
+        id: build
+      - run: node --test --test-concurrency=1 tests/guest-direct-dialogue.mjs tests/guest-range-dialogue.mjs
+      - run: npm test
+        if: always() && !cancelled() && steps.build.outcome == 'success'
       - run: MOON_WEBKIT_GUEST=1 node --test tests/stereo-compat-cloud.mjs tests/guest-range-dialogue.mjs
         if: always() && !cancelled()
       - run: npm run test:cloudflare

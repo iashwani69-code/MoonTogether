@@ -24,11 +24,11 @@ test('Guest alternate AAC UI recovers original '+(webkitGuest?'virtual iPhone MP
   const extension=webkitGuest?'mp4':'mkv'
   const source=join(dir,'dual.'+extension),speechFile=join(dir,'spoken.wav')
   ff(['-f','lavfi','-i','flite=text=This is a synthetic center dialogue test:voice=slt','-ar','48000','-ac','1',speechFile])
-  ff(['-f','lavfi','-i','testsrc2=size=1280x720:rate=24',
+  ff(['-f','lavfi','-i','testsrc2=size=960x540:rate=24',
     '-f','lavfi','-i','sine=frequency=330:sample_rate=48000',
     '-f','lavfi','-i','aevalsrc=0.11*gte(t\\,1.5)*sin(2*PI*440*t)|0.11*gte(t\\,1.5)*sin(2*PI*660*t)|0.18*gte(t\\,1.5)*sin(2*PI*(880+220*gte(t\\,6))*t)|0|0|0:sample_rate=48000:channel_layout=5.1',
     '-stream_loop','-1','-i',speechFile,'-filter_complex','[3:a]pan=5.1|FC=0.7*c0[spoken];[2:a][spoken]amix=inputs=2:duration=first:normalize=0[dialogue]',
-    '-t','30','-map','0:v:0','-map','1:a:0','-map','[dialogue]',
+    '-t','60','-map','0:v:0','-map','1:a:0','-map','[dialogue]',
     '-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-g','24',
     '-c:a','aac','-b:a','192k','-metadata:s:a:0','language=eng','-metadata:s:a:1','language=hin',...(webkitGuest?['-movflags','+faststart']:[]),source])
 
@@ -127,6 +127,8 @@ test('Guest alternate AAC UI recovers original '+(webkitGuest?'virtual iPhone MP
   // Order cloud parts by path; upload order is sequential in the real client.
   const bytes=Buffer.concat([...parts.values()]);assert.deepEqual(bytes,readFileSync(source))
 
+  const duration=JSON.parse(execFileSync('ffprobe',['-v','error','-show_format','-of','json',source],{encoding:'utf8'})).format.duration
+  assert.ok(+duration>=59&&+duration<=61);t.diagnostic('Actual '+extension+' bytes='+bytes.length+' seconds='+duration)
   const writesBefore=signedWrites, countBefore=signedReads
   await g.evaluate(()=>{
     const video=document.querySelector('#movie'), src=video.src
@@ -257,8 +259,8 @@ test('Guest alternate AAC UI recovers original '+(webkitGuest?'virtual iPhone MP
   await g.click('#play')
   await Promise.all([h,g].map(page=>page.waitForFunction(()=>document.querySelector('#movie').paused)))
   await g.waitForFunction(()=>!document.querySelector('#movie').muted)
-  await g.evaluate(()=>{const seek=document.querySelector('#seek');seek.value='9';seek.dispatchEvent(new Event('change',{bubbles:true}))})
-  await Promise.all([h,g].map(page=>page.waitForFunction(()=>Math.abs(document.querySelector('#movie').currentTime-9)<1)))
+  await g.evaluate(()=>{const seek=document.querySelector('#seek');seek.value='48';seek.dispatchEvent(new Event('change',{bubbles:true}))})
+  await Promise.all([h,g].map(page=>page.waitForFunction(()=>Math.abs(document.querySelector('#movie').currentTime-48)<1)))
   await g.click('#play')
   await g.waitForFunction(()=>window.guestAudioProof?.().spectra.every(s=>s.afterSeek>60&&s.afterSeek>s.center+10))
   const after=await g.evaluate(()=>window.guestAudioProof())
