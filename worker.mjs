@@ -8,7 +8,12 @@ const RESERVE = 90000
 const token = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 const digest = value => createHash('sha256').update(value).digest('hex')
 const equal = (a, b) => token(a) && token(b) && timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'))
-const routeOf = (secret, host) => digest(host ? digest(secret) : secret)
+const roomToken = (value, host) => typeof value === 'string' && (token(value) || (host ? /^v2-[a-f0-9]{64}$/ : /^v2-[a-f0-9]{20}$/).test(value))
+const guestKey = value => {
+  const hashed = digest(value)
+  return value.startsWith('v2-') ? 'v2-' + hashed.slice(0,20) : hashed
+}
+const routeOf = (secret, host) => digest(host ? guestKey(secret) : secret)
 const denyText = 'Invalid invitation or PIN, room unavailable or locked'
 const securityHeaders = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
@@ -165,10 +170,10 @@ export class Room extends DurableObject {
       try { m = JSON.parse(data) } catch { return close(ws, 4003, denyText) }
       if (!m || typeof m.type !== 'string') return close(ws, 4003, denyText)
       if (!a.role) {
-        if (a.joinBy <= Date.now() || m.type !== 'join' || !token(m.token) || !token(m.resume) ||
+        if (a.joinBy <= Date.now() || m.type !== 'join' || !roomToken(m.token, m.host) || !token(m.resume) ||
             typeof m.host !== 'boolean' || typeof m.pin !== 'string' ||
             (m.pin.length < 4 || m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin)) || !equal(routeOf(m.token, m.host), a.route)) return close(ws, 4003, denyText)
-        const key = m.host ? digest(m.token) : m.token
+        const key = m.host ? guestKey(m.token) : m.token
         const pin = digest(key + m.pin), resume = digest(m.resume)
         if (!this.room) {
           if (!m.host) return close(ws, 4003, denyText)
