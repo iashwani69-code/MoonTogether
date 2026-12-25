@@ -145,9 +145,11 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
       }
     }
   })
-  await g.goto(invite, { waitUntil: 'domcontentloaded' }).catch(() => {
-    throw Error('Could not open invitation')
-  })
+  await g.goto(url)
+  await g.click('#joinToggle')
+  await g.fill('#joinLink', invite)
+  await g.click('#joinEntry button[type=submit]')
+  await g.waitForFunction(() => document.querySelector('#create')?.textContent === 'Join room')
   const start = Date.now()
   await enter(g, 'Sol')
   const inspect = async () => {
