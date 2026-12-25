@@ -26,7 +26,7 @@ test('Guest alternate AAC UI recovers original '+(webkitGuest?'virtual iPhone MP
   ff(['-f','lavfi','-i','flite=text=This is a synthetic center dialogue test:voice=slt','-ar','48000','-ac','1',speechFile])
   ff(['-f','lavfi','-i','testsrc2=size=1280x720:rate=24',
     '-f','lavfi','-i','sine=frequency=330:sample_rate=48000',
-    '-f','lavfi','-i','aevalsrc=0.11*sin(2*PI*440*t)|0.11*sin(2*PI*660*t)|0.18*gte(t\\,1.5)*sin(2*PI*(880+220*gte(t\\,6))*t)|0|0|0:sample_rate=48000:channel_layout=5.1',
+    '-f','lavfi','-i','aevalsrc=0.11*gte(t\\,1.5)*sin(2*PI*440*t)|0.11*gte(t\\,1.5)*sin(2*PI*660*t)|0.18*gte(t\\,1.5)*sin(2*PI*(880+220*gte(t\\,6))*t)|0|0|0:sample_rate=48000:channel_layout=5.1',
     '-stream_loop','-1','-i',speechFile,'-filter_complex','[3:a]pan=5.1|FC=0.7*c0[spoken];[2:a][spoken]amix=inputs=2:duration=first:normalize=0[dialogue]',
     '-t','30','-map','0:v:0','-map','1:a:0','-map','[dialogue]',
     '-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-g','24',
@@ -209,7 +209,13 @@ test('Guest alternate AAC UI recovers original '+(webkitGuest?'virtual iPhone MP
     }
     return out
   }
-  const target=reduce(decodeCenter('FC')),controls=[reduce(decodeCenter('FL')),reduce(decodeCenter('FR'))]
+  const target=reduce(decodeCenter('FC'))
+  // During the spoken-only opening, independent decoding verifies front L/R
+  // have no intelligible dialogue or effects. Later both distinct effects play.
+  const rms=arr=>Math.sqrt(arr.reduce((sum,v)=>sum+v*v,0)/arr.length)
+  const frontRms=['FL','FR'].map(c=>rms(decodeCenter(c).subarray(0,Math.floor(speech.rate*1.2))))
+  const centerRms=rms(decodeCenter('FC').subarray(0,Math.floor(speech.rate*1.2)))
+  assert.ok(centerRms>.005&&frontRms.every(n=>n<centerRms*.05),'Speech-only center isolation failed')
   function normalized(x,start,y,offset,n,center=false){
     let dot=0,p=0,q=0,mu=0,mv=0
     if(center){for(let j=0;j<n;j++){mu+=x[start+j];mv+=y[offset+j]}mu/=n;mv/=n}
@@ -231,14 +237,14 @@ test('Guest alternate AAC UI recovers original '+(webkitGuest?'virtual iPhone MP
     for(let k=0;k+window<observed.length;k+=100){let energy=0;for(let j=0;j<window;j++)energy+=observed[k+j]**2;if(energy>bestEnergy){bestEnergy=energy;bestAt=k}}
     assert.ok(bestEnergy>0)
     const waveform=bestMatch(observed,target,bestAt,window)
-    const negative=bestMatch(observed,controls[i],bestAt,window)
     const env=envelope(observed),ref=envelope(target),n=Math.min(env.length,Math.floor(ref.length*.75))
     const syllables=bestMatch(env,ref,0,n,true)
-    return {waveform,negative,syllables}
+    return {waveform,syllables}
   }
   const correlation=[match(speech.left,0),match(speech.right,1)]
-  t.diagnostic('Speech-only center reference and no-dialogue effect control L/R='+JSON.stringify(correlation)+' sampleRate='+speech.rate)
-  assert.ok(correlation.every(n=>n.waveform>.4&&n.waveform>n.negative+.15&&n.syllables>.45),'Guest both ears preserve actual spoken dialogue rather than effects: '+JSON.stringify(correlation))
+  t.diagnostic('Speech-only center reference L/R='+JSON.stringify(correlation)+' sourceFrontRms='+frontRms+' sourceCenterRms='+centerRms+' sampleRate='+speech.rate)
+  assert.ok(correlation.every(n=>n.waveform>.5&&n.syllables>.45),'Guest both ears preserve actual spoken dialogue: '+JSON.stringify(correlation))
+  assert.ok(first.spectra[0].left>40&&first.spectra[1].right>40,'Distinct left/right effects remain audible after spoken-only opening')
   assert.equal(first.src,originalSource)
   assert.ok(first.stats.total<bytes.length,'first dialogue before full movie read')
   assert.ok(first.stats.max<=2*1024**2)
