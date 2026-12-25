@@ -1,6 +1,7 @@
 import { bindTracks } from './tracks'
 import { connect, createHostToken, inviteToken } from './rtc'
 import { setupMedia } from './media'
+import { attachCloudSource } from './cloud-client'
 import { chat } from './chat'
 import { calls } from './calls'
 
@@ -21,8 +22,9 @@ const movie = el<HTMLVideoElement>('movie'),
   seek = input('seek')
 bindTracks(movie, notice)
 let dc: RTCDataChannel | undefined, pc: RTCPeerConnection | undefined
-let cloudActive = false, cloudPeer = false, cloudSource = '', cloudAvailable = false
+let cloudActive = false, cloudPeer = false, cloudSource = '', cloudAvailable = false, cloudRestricted = false
 let cloudUpload: AbortController | undefined
+let cloudCleanup=()=>{}
 const hasControl = () => cloudActive ? cloudPeer : !!dc
 let source: File | null = null,
   cleanup = () => {},
@@ -328,17 +330,17 @@ el('entry').onsubmit = (e) => {
     token,
     host,
     pin,
-    cloudAvailable: (available) => { cloudAvailable = available; el('cloudUpload').hidden = !host || !available || !source; },
-    cloudReady: (url) => {
+    cloudAvailable: (available,restricted) => { cloudAvailable = available;cloudRestricted=restricted; el('cloudUpload').hidden = !host || !available || !source;input('cloudAccessCode').hidden=!host||!available||!restricted||!source; },
+    cloudReady: async (url,direct,size,type) => {
       const previous=cloudActive?movie.currentTime:0
       if(movie.src.startsWith('blob:'))URL.revokeObjectURL(movie.src)
       cloudActive=true; cloudSource=url; cloudPeer=false; waiting=true; applied=-1; buffered=false;
-      movie.pause();movie.removeAttribute('data-local');movie.src=url;movie.load();if(host&&previous>0)movie.addEventListener('loadedmetadata',()=>{movie.currentTime=Math.min(previous,movie.duration)},{once:true});
+      movie.pause();movie.removeAttribute('data-local');cloudCleanup();try{if(direct)cloudCleanup=await attachCloudSource(movie,url,size,type);else{movie.src=url;movie.load()}}catch{notice('Private cloud playback unavailable on this browser.');return}if(host&&previous>0)movie.addEventListener('loadedmetadata',()=>{movie.currentTime=Math.min(previous,movie.duration)},{once:true});
       el('ready').textContent='Private cloud movie ready';el('status').textContent='Cloud playback · waiting for partner';
       if(!cloudUpload)el('cloudUpload').hidden=true;input('file').disabled=true;
       send({type:'hello',name});
     },
-    cloudComplete: () => { el('ready').textContent='Private cloud upload complete';el('cloudUpload').hidden=true; },
+    cloudComplete: () => { input('cloudAccessCode').hidden=true;el('ready').textContent='Private cloud upload complete';el('cloudUpload').hidden=true; },
     cloudMessage: (payload) => receive(JSON.stringify(payload)),
     status: (s) => {
       if(cloudActive){if(/Waiting|Reconnecting to room|left|closed/i.test(s)){cloudPeer=false;waiting=true;movie.pause();el('status').textContent=s;}return}
@@ -420,6 +422,7 @@ input('file').onchange = async () => {
   if (source) URL.revokeObjectURL(movie.src)
   source = f
   el('cloudUpload').hidden = !cloudAvailable || !host
+  input('cloudAccessCode').hidden=!cloudAvailable||!host||!cloudRestricted
   movie.dataset.local = 'true'
   movie.src = URL.createObjectURL(f)
   movie.load()
@@ -428,8 +431,9 @@ input('file').onchange = async () => {
 }
 el('cloudUpload').onclick = async () => {
   if(!source||!host||!cloudAvailable||cloudUpload)return
+  const code=input('cloudAccessCode').value; if(cloudRestricted&&!code)return notice('Enter your private beta cloud access code.');input('cloudAccessCode').value='';
   const controller=new AbortController();cloudUpload=controller;el('cloudUpload').disabled=true;el('cloudCancel').hidden=false;
-  try{await session.uploadCloud(source,bytes=>{el('ready').textContent='Private upload '+Math.floor(bytes/source!.size*100)+'%'},controller.signal)}catch(e){notice(controller.signal.aborted?'Upload paused. Choose the same file and retry.':(e as Error).message)}finally{cloudUpload=undefined;el('cloudUpload').disabled=false;el('cloudCancel').hidden=true;}
+  try{await session.uploadCloud(source,bytes=>{el('ready').textContent='Private upload '+Math.floor(bytes/source!.size*100)+'%'},controller.signal,code)}catch(e){notice(controller.signal.aborted?'Upload paused. Choose the same file and retry.':(e as Error).message)}finally{cloudUpload=undefined;el('cloudUpload').disabled=false;el('cloudCancel').hidden=true;}
 }
 el('cloudCancel').onclick = () => cloudUpload?.abort()
 el('joinToggle').onclick = () => {
@@ -528,11 +532,13 @@ el('share').onclick = async () => {
 }
 
 el('leave').onclick = () => {
+  cloudCleanup();cloudUpload?.abort()
   session?.close()
   history.replaceState(null, '', location.pathname)
   location.reload()
 }
 window.addEventListener('pagehide', () => {
+  cloudCleanup();cloudUpload?.abort()
   session?.close()
   call.close()
   disconnect()

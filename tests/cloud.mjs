@@ -17,7 +17,7 @@ test('Cloud ranges, progressive MP4 and roles',()=>{
   assert.equal(cloudControl({type:'action',op:'seek',time:5},false).op,'seek')
 })
 test('Private cloud upload, early ranges, cross-room rejection and cleanup in local Worker', {timeout:45000}, async t=>{
- const mf=new Miniflare(convertV4MiniflareOptions({name:'moon-cloud-test',host:'127.0.0.1',port:0,modules:[{type:'ESModule',path:'worker.mjs'},{type:'ESModule',path:'cloud-media.mjs'}],compatibilityDate:'2026-12-25',compatibilityFlags:['nodejs_compat'],durableObjects:{ROOMS:{className:'Room',useSQLite:true}},r2Buckets:['CLOUD_MEDIA'],bindings:{CLOUD_UPLOAD_ENABLED:'true'}}))
+ const mf=new Miniflare(convertV4MiniflareOptions({name:'moon-cloud-test',host:'127.0.0.1',port:0,modules:[{type:'ESModule',path:'worker.mjs'},{type:'ESModule',path:'cloud-media.mjs'},{type:'ESModule',path:'tigris-cloud.mjs'}],compatibilityDate:'2026-12-25',compatibilityFlags:['nodejs_compat'],durableObjects:{ROOMS:{className:'Room',useSQLite:true}},r2Buckets:['CLOUD_MEDIA'],bindings:{CLOUD_UPLOAD_ENABLED:'true'}}))
  t.after(()=>mf.dispose());const origin=(await mf.ready).origin
  const sockets=[];t.after(()=>sockets.forEach(w=>w.terminate()))
  const secret=random(),guestKey=sha(secret),route=sha(guestKey)
@@ -54,4 +54,15 @@ test('Private cloud upload, early ranges, cross-room rejection and cleanup in lo
  const bucket=await mf.getR2Bucket('CLOUD_MEDIA');assert.equal((await bucket.list()).objects.length,2)
  host.send({type:'leave'});await once(host.ws,'close');assert.equal((await bucket.list()).objects.length,0)
  assert.equal((await read(gReady.access,'bytes=0-7')).status,403)
+})
+
+test('Tigris signature matches independent AWS Smithy reference for scoped URLs',async()=>{
+  const {tigrisSigner}=await import('../tigris-cloud.mjs')
+  const now=new Date('2026-12-25T01:02:03Z'),env={TIGRIS_BUCKET:'test-bucket-123',TIGRIS_ACCESS_KEY:'FAKEACCESS',TIGRIS_SECRET_KEY:'fake-secret-test-only'},key='moon-v1/fixture/0'
+  const g=new URL(tigrisSigner(env,'GET',key,{expires:90,now}))
+  const p=new URL(tigrisSigner(env,'PUT',key,{expires:90,now,headers:{'content-length':'16','if-none-match':'*'}}))
+  assert.equal(g.searchParams.get('X-Amz-Signature'),'c8db8cba72fa8d7e6d7089833f809f3de9b979e7cf367a95f33dcb8515b552e7')
+  assert.equal(p.searchParams.get('X-Amz-Signature'),'7b284c08b92036acc068b936a845e8a0a47eac7af7f1056374d6a53070032b55')
+  assert.equal(p.searchParams.get('X-Amz-SignedHeaders'),'content-length;host;if-none-match');assert.equal(p.origin,'https://test-bucket-123.t3.storage.dev')
+  assert.equal(p.href.includes(env.TIGRIS_SECRET_KEY),false)
 })

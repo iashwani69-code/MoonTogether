@@ -2,6 +2,7 @@
 // Only a hash of the invitation is used for routing; credentials remain in WebSocket messages.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { DurableObject } from 'cloudflare:workers'
+import { configured as tigrisConfigured, uploadLink, downloadLink, tigrisHead, tigrisDelete } from './tigris-cloud.mjs'
 import { CHUNK, MAX_CLOUD_BYTES, validManifest, partSize, partKey, readPart, movieResponse, parseRange, cloudControl, fastStart, json, fail } from './cloud-media.mjs'
 
 const HOUR = 3600000
@@ -17,7 +18,7 @@ const guestKey = value => {
 const routeOf = (secret, host) => digest(host ? guestKey(secret) : secret)
 const denyText = 'Invalid invitation or PIN, room unavailable or locked'
 const securityHeaders = {
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://moontogether-private-5274.t3.storage.dev; media-src 'self' blob:; img-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
   'Referrer-Policy': 'no-referrer',
   'Permissions-Policy': 'microphone=(self), camera=(self), geolocation=(), display-capture=(self)',
   'X-Content-Type-Options': 'nosniff',
@@ -130,7 +131,8 @@ export class Room extends DurableObject {
       return new Response(null, { status: 101, webSocket: client })
     })
   }
-  cloudConfigured() { return this.env.CLOUD_UPLOAD_ENABLED === 'true' && !!this.env.CLOUD_MEDIA }
+  cloudConfigured() { return this.env.CLOUD_UPLOAD_ENABLED === 'true' && (!!this.env.CLOUD_MEDIA || (tigrisConfigured(this.env)&&token(this.env.CLOUD_HOST_CODE_HASH))) }
+  cloudDirect() { return !this.env.CLOUD_MEDIA && tigrisConfigured(this.env) }
   quota(payload) {
     return this.env.ROOMS.get(this.env.ROOMS.idFromName('internal-cloud-budget-v1')).fetch('https://internal.moon/budget',{method:'POST',body:JSON.stringify(payload)})
   }
@@ -142,7 +144,7 @@ export class Room extends DurableObject {
     if(typeof m.id!=='string'||!token(m.id))return fail(400)
     if(m.op==='reserve'){
       if(b.active[m.id]||!validManifest(m.size,m.type)||Object.values(b.active).reduce((a,c)=>a+c,0)+m.size>MAX_CLOUD_BYTES)return fail(429)
-      const writes=Math.ceil(m.size/CHUNK)
+      const writes=3*Math.ceil(m.size/CHUNK)
       if(b.writes+writes>8000)return fail(429)
       b.active[m.id]=m.size;b.writes+=writes
     }else if(m.op==='reads'){
@@ -159,9 +161,18 @@ export class Room extends DurableObject {
     if(!room||!token(route))return fail(403)
     const role=auth&&token(auth)&&['host','guest'].find(r=>room[r]?.id&&equal(room[r]?.resume,digest(auth)))
     const store=this.env.CLOUD_MEDIA
-    if(action==='read'){
+    if(action==='read'||action==='part'){
       const key=url.searchParams.get('access'), readRole=token(key)&&['host','guest'].find(r=>room[r]?.id&&room[r]?.cloudRead&&equal(room[r].cloudRead,digest(key)))
       if(!readRole||!(room.cloud?.complete||room.cloud?.playable)||!['GET','HEAD'].includes(request.method))return fail(403)
+      if(this.cloudDirect()){
+        if(action!=='part'||request.method!=='GET')return fail(405)
+        const index=Number(url.searchParams.get('index')),length=partSize(room.cloud,index)
+        if(!length)return fail(416)
+        if(index>=room.cloud.next)return fail(425)
+        if(!(await this.quota({id:room.cloud.id,op:'reads',count:1})).ok)return fail(429)
+        return json({url:downloadLink(this.env,partKey(room.cloud.id,index)),length})
+      }
+      if(action!=='read')return fail(405)
       if(request.method==='GET'){
         const bounds=parseRange(request.headers.get('Range'),room.cloud.size)
         if(bounds){const count=Math.floor(bounds[1]/CHUNK)-Math.floor(bounds[0]/CHUNK)+1;if(!(await this.quota({id:room.cloud.id,op:'reads',count})).ok)return fail(429)}
@@ -173,15 +184,37 @@ export class Room extends DurableObject {
       if(room.cloud)return fail(409)
       const m=await request.json().catch(()=>null)
       if(!m||!validManifest(m.size,m.type)||!token(m.fingerprint))return fail(400)
+      if(this.cloudDirect()&&(typeof m.accessCode!=='string'||m.accessCode.length>128||!equal(digest(m.accessCode),this.env.CLOUD_HOST_CODE_HASH)))return fail(403)
       const id=randomBytes(32).toString('hex')
       if(!(await this.quota({id,op:'reserve',size:m.size,type:m.type})).ok)return fail(429)
-      room.cloud={id,size:m.size,type:m.type,fingerprint:m.fingerprint,next:0,complete:false}
-      await this.persist();return json({chunk:CHUNK,next:0,fingerprint:m.fingerprint})
+      room.cloud={id,size:m.size,type:m.type,fingerprint:m.fingerprint,next:0,complete:false,direct:this.cloudDirect(),issued:0}
+      await this.persist();return json({chunk:CHUNK,next:0,fingerprint:m.fingerprint,direct:room.cloud.direct})
     }
     const manifest=room.cloud
     if(!manifest)return fail(404)
-    if(action==='status'&&request.method==='GET')return json({next:manifest.next,chunk:CHUNK,complete:manifest.complete,fingerprint:manifest.fingerprint})
-    if(action==='chunk'&&request.method==='PUT'){
+    if(action==='status'&&request.method==='GET')return json({next:manifest.next,chunk:CHUNK,complete:manifest.complete,fingerprint:manifest.fingerprint,direct:manifest.direct})
+    if(action==='upload-url'&&request.method==='POST'&&this.cloudDirect()){
+      const index=Number(url.searchParams.get('index')),length=partSize(manifest,index)
+      if(manifest.complete||index!==manifest.next||!length||manifest.issued>=3)return fail(429)
+      manifest.issued++;await this.persist()
+      return json({url:uploadLink(this.env,partKey(manifest.id,index),length)})
+    }
+    if(action==='commit'&&request.method==='POST'&&this.cloudDirect()){
+      const index=Number(url.searchParams.get('index')),length=partSize(manifest,index)
+      if(manifest.complete||index!==manifest.next||!length||!manifest.issued)return fail(409)
+      if(!(await this.quota({id:manifest.id,op:'reads',count:1})).ok)return fail(429)
+      const object=await tigrisHead(this.env,partKey(manifest.id,index))
+      if(!object.ok||Number(object.headers.get('Content-Length'))!==length)return fail(409)
+      let early=false
+      if(index===0&&manifest.type==='video/mp4'){
+        if(!(await this.quota({id:manifest.id,op:'reads',count:1})).ok)return fail(429)
+        const part=await fetch(downloadLink(this.env,partKey(manifest.id,index)))
+        if(part.ok)early=fastStart(new Uint8Array(await part.arrayBuffer()))
+      }
+      manifest.next++;manifest.issued=0;if(early)manifest.playable=true
+      await this.persist();if(early)await this.publishCloud();return json({next:manifest.next})
+    }
+    if(action==='chunk'&&request.method==='PUT'&&!this.cloudDirect()){
       const index=Number(url.searchParams.get('index'))
       if(manifest.complete||index!==manifest.next)return fail(409)
       const expected=partSize(manifest,index), data=await readPart(request,expected)
@@ -213,7 +246,7 @@ export class Room extends DurableObject {
       const slot=this.room[role], ws=this.socket(role)
       if(!slot||!ws)continue
       const read=randomBytes(32).toString('hex');slot.cloudRead=digest(read)
-      send(ws,{type:'cloud-ready',access:read, size:this.room.cloud.size})
+      send(ws,{type:'cloud-ready',access:read,size:this.room.cloud.size,mediaType:this.room.cloud.type,direct:this.room.cloud.direct})
     }
     await this.persist()
   }
@@ -221,7 +254,7 @@ export class Room extends DurableObject {
     const manifest=this.room?.cloud
     if(!manifest||!this.cloudConfigured())return
     // Quota is released only after deletion. Any failure remains fail-closed.
-    try{await this.env.CLOUD_MEDIA.delete(Array.from({length:Math.ceil(manifest.size/CHUNK)},(_,i)=>partKey(manifest.id,i)));await this.quota({id:manifest.id,op:'release'})}catch{/* storage expiry must also be configured before enabling */}
+    try{const keys=Array.from({length:Math.ceil(manifest.size/CHUNK)},(_,i)=>partKey(manifest.id,i));if(this.cloudDirect())await tigrisDelete(this.env,keys);else await this.env.CLOUD_MEDIA.delete(keys);await this.quota({id:manifest.id,op:'release'})}catch{/* storage expiry must also be configured before enabling */}
   }
   async endRoom() {
     const ids = [this.room?.host?.id, this.room?.guest?.id]
@@ -300,7 +333,7 @@ export class Room extends DurableObject {
         await this.persist()
         const old = this.session(slot?.id)
         if (old && old !== ws) close(old, 4001, 'Session replaced')
-        send(ws, { type: 'joined', locked: this.room.locked, cloud: this.cloudConfigured() })
+        send(ws, { type: 'joined', locked: this.room.locked, cloud: this.cloudConfigured(), cloudRestricted: this.cloudConfigured()&&this.cloudDirect() })
         await this.publishCloud(role)
         await this.start()
         await this.schedule()
