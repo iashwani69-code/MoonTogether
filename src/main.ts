@@ -6,6 +6,7 @@ import { attachCloudSource } from './cloud-client'
 import { chat } from './chat'
 import { calls } from './calls'
 import { bindCompatibility } from './compat-ui'
+import { bindGuestAudio } from './guest-audio'
 
 export function el<T extends HTMLElement = HTMLButtonElement>(id: string) {
   return document.getElementById(id) as T
@@ -23,6 +24,7 @@ let host = !fragment,
 const movie = el<HTMLVideoElement>('movie'),
   seek = input('seek')
 bindTracks(movie, notice)
+const guestAudio = bindGuestAudio(movie, () => !host)
 let dc: RTCDataChannel | undefined, pc: RTCPeerConnection | undefined
 let cloudActive = false, cloudPeer = false, cloudAvailable = false, cloudRestricted = false
 let cloudUpload: AbortController | undefined
@@ -751,6 +753,7 @@ el('share').onclick = async () => {
 }
 
 function stopViewing() {
+  guestAudio.reset()
   cloudUpload?.abort()
   cloudUpload = undefined
   cloudCleanup()
@@ -880,6 +883,7 @@ const clock = (t: number) =>
   new Date((t || 0) * 1000).toISOString().slice(11, 19)
 setInterval(() => {
   if (el('room').hidden) return
+  guestAudio.update()
   for (const key of ['play', 'back', 'forward', 'seek']) {
     el(key).disabled = !hasControl() || !movie.readyState || (!host && solo)
   }

@@ -18,14 +18,16 @@ const probe=(path,args)=>JSON.parse(execFileSync('ffprobe',['-v','error',...args
 const videoHashes=path=>probe(path,['-select_streams','v:0','-show_packets','-show_data_hash','sha256','-show_entries','packet=data_hash']).packets.map(p=>p.data_hash)
 
 const webkitGuest=process.env.MOON_WEBKIT_GUEST==='1'
-test('Test-only guest range demux recovers center dialogue from original MKV without movie preparation',{timeout:150000},async t=>{
+test('Guest alternate AAC UI recovers original MKV center speech and sound, no movie preparation',{timeout:150000},async t=>{
   const dir=mkdtempSync(join(tmpdir(),'moon-compat-cloud-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
-  const source=join(dir,'dual.mkv'),uploaded=join(dir,'uploaded.mkv')
+  const source=join(dir,'dual.mkv'),speech=join(dir,'spoken.wav')
+  ff(['-f','lavfi','-i','flite=text=This is a synthetic center dialogue test:voice=slt','-ar','48000','-ac','1',speech])
   ff(['-f','lavfi','-i','testsrc2=size=1280x720:rate=24',
     '-f','lavfi','-i','sine=frequency=330:sample_rate=48000',
     '-f','lavfi','-i','aevalsrc=0.11*sin(2*PI*440*t)|0.11*sin(2*PI*660*t)|0.18*sin(2*PI*(880+220*gte(t\\,6))*t)|0|0|0:sample_rate=48000:channel_layout=5.1',
-    '-t','30','-map','0:v:0','-map','1:a:0','-map','2:a:0',
+    '-stream_loop','-1','-i',speech,'-filter_complex','[3:a]pan=5.1|FC=0.3*c0[spoken];[2:a][spoken]amix=inputs=2:duration=first:normalize=0[dialogue]',
+    '-t','30','-map','0:v:0','-map','1:a:0','-map','[dialogue]',
     '-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-g','24',
     '-c:a','aac','-b:a','192k','-metadata:s:a:0','language=eng','-metadata:s:a:1','language=hin',source])
 
@@ -65,7 +67,6 @@ test('Test-only guest range demux recovers center dialogue from original MKV wit
           assert.ok(parts.has(key))
           return new Response(parts.get(key))
         }
-        if(path==='/proof-mediabunny.mjs')return new Response(readFileSync('node_modules/mediabunny/dist/bundles/mediabunny.min.mjs'),{headers:{'Content-Type':'text/javascript'}})
         const name=path==='/'?'/index.html':path
         const type={html:'text/html',js:'text/javascript',css:'text/css',svg:'image/svg+xml',txt:'text/plain'}[name.split('.').at(-1)]
         if(!type||!/^\/[a-zA-Z0-9_./-]+$/.test(name)||name.includes('..'))return new Response(null,{status:404})
@@ -124,103 +125,67 @@ test('Test-only guest range demux recovers center dialogue from original MKV wit
   assert.ok(signedWrites>0&&signedReads>0)
   // Order cloud parts by path; upload order is sequential in the real client.
   const bytes=Buffer.concat([...parts.values()]);assert.deepEqual(bytes,readFileSync(source))
-  const countBefore=signedReads, writesBefore=signedWrites
-  const begin=Date.now()
-  await g.evaluate(async()=>{
-    const video=document.querySelector('#movie'),src=video.src
-    const {ALL_FORMATS,Input,CustomSource,AudioBufferSink}=await import('/proof-mediabunny.mjs')
-    const get=await fetch(src,{method:'HEAD',cache:'no-store'})
-    if(!get.ok)throw Error('No authenticated range source')
-    const size=Number(get.headers.get('Content-Length'))
-    const stats={size,reads:0,total:0,max:0,maxQueued:0,scheduled:0,firstAudioBytes:null,errors:[],lastStartOffset:0}
-    const controller=new AbortController()
-    const input=new Input({formats:ALL_FORMATS,source:new CustomSource({
-      getSize:()=>size,maxCacheSize:512*1024,prefetchProfile:'none',
-      dispose:()=>controller.abort(),
-      read:async(start,end)=>{
-        if(end-start>2*1024**2)throw Error('Unbounded demux read')
-        const res=await fetch(src,{headers:{Range:'bytes='+start+'-'+(end-1)},cache:'no-store',signal:controller.signal})
-        if(res.status!==206||res.headers.get('Content-Range')!=='bytes '+start+'-'+(end-1)+'/'+size)throw Error('Range contract failed')
-        const b=new Uint8Array(await res.arrayBuffer())
-        if(b.length!==end-start)throw Error('Range length mismatch')
-        stats.reads++;stats.total+=b.length;stats.max=Math.max(stats.max,b.length)
-        return b
+
+  const writesBefore=signedWrites, countBefore=signedReads
+  await g.evaluate(()=>{
+    const video=document.querySelector('#movie'), src=video.src
+    const orig=window.fetch.bind(window), OriginalContext=window.AudioContext
+    const stats={reads:0,total:0,max:0}
+    window.fetch=async(url,init)=>{
+      const response=await orig(url,init)
+      if(new URL(url,location.href).href===src&&init?.headers?.Range){
+        const n=Number(response.headers.get('Content-Length'));stats.reads++;stats.total+=n;stats.max=Math.max(stats.max,n)
       }
-    })})
-    const tracks=await input.getAudioTracks()
-    if(tracks.length!==2||tracks[1].numberOfChannels!==6||!await tracks[1].canDecode())throw Error('Expected decodable 5.1 Hindi track')
-    const sink=new AudioBufferSink(tracks[1])
-    const context=new AudioContext(),gain=context.createGain(),split=context.createChannelSplitter(2)
-    gain.connect(context.destination);gain.connect(split)
-    const analysers=[context.createAnalyser(),context.createAnalyser()]
-    analysers.forEach((a,i)=>{a.fftSize=4096;split.connect(a,i)})
-    const nodes=new Set()
-    let epoch=0,iterator,enabled=false
-    const initialMuted=video.muted
-    const stop=()=>{
-      epoch++;for(const node of nodes){try{node.stop()}catch{}}
-      nodes.clear();void iterator?.return()?.catch(()=>{});iterator=undefined
+      return response
     }
-    const updateVolume=()=>{gain.gain.value=video.volume}
-    const start=async()=>{
-      stop()
-      if(!enabled||video.paused||video.seeking||video.readyState<2)return
-      const nowEpoch=epoch, rate=video.playbackRate
-      const it=sink.buffers(Math.max(0,video.currentTime-.06));iterator=it
-      try{
-        for await(const {buffer,timestamp} of it){
-          if(epoch!==nowEpoch||!enabled||video.src!==src||video.paused||video.seeking)break
-          if(buffer.numberOfChannels!==6)throw Error('Layout changed')
-          while(timestamp>video.currentTime+.35&&epoch===nowEpoch&&!video.paused)await new Promise(r=>setTimeout(r,20))
-          if(epoch!==nowEpoch||video.paused)break
-          const offset=Math.max(0,video.currentTime-timestamp+.025*rate)
-          if(offset>=buffer.duration)continue
-          const stereo=context.createBuffer(2,buffer.length,buffer.sampleRate)
-          const a=Array.from({length:6},(_,i)=>buffer.getChannelData(i))
-          const l=stereo.getChannelData(0),r=stereo.getChannelData(1)
-          for(let i=0;i<buffer.length;i++){l[i]=.52*(a[0][i]+.707*a[2][i]+.707*a[4][i]);r[i]=.52*(a[1][i]+.707*a[2][i]+.707*a[5][i])}
-          const node=context.createBufferSource();node.buffer=stereo;node.playbackRate.value=rate;node.connect(gain)
-          const when=context.currentTime+Math.max(.025,(timestamp-video.currentTime)/rate)
-          node.start(when,offset)
-          nodes.add(node);node.onended=()=>nodes.delete(node)
-          stats.scheduled++;stats.maxQueued=Math.max(stats.maxQueued,nodes.size)
-          stats.lastStartOffset=Math.abs(timestamp+offset - (video.currentTime+(when-context.currentTime)*rate))
-          if(stats.firstAudioBytes===null)stats.firstAudioBytes=stats.total
-          video.muted=true
+    let analyzers=[],activeGain
+    window.AudioContext=class extends OriginalContext{
+      createGain(){
+        const gain=super.createGain()
+        if(!activeGain){
+          activeGain=gain
+          const split=this.createChannelSplitter(2)
+          gain.connect(split)
+          analyzers=[this.createAnalyser(),this.createAnalyser()]
+          analyzers.forEach((a,i)=>{a.fftSize=4096;split.connect(a,i)})
         }
-      }catch(e){if(epoch===nowEpoch){stats.errors.push(String(e));video.muted=initialMuted;stop()}}
+        return gain
+      }
     }
-    const events=new AbortController()
-    const on=(name,fn)=>video.addEventListener(name,fn,{signal:events.signal})
-    on('play',()=>void start());on('playing',()=>void start())
-    on('pause',stop);on('waiting',stop);on('seeking',stop)
-    on('seeked',()=>void start());on('ratechange',()=>void start());on('volumechange',updateVolume)
-    on('emptied',()=>{enabled=false;stop();input.dispose()})
-    document.querySelector('#play').addEventListener('click',async()=>{
-      await context.resume();enabled=true;updateVolume();void start()
-    },{once:true})
-    window.guestAudioProof=()=>({stats,src:video.src,muted:video.muted,queued:nodes.size,paused:video.paused,currentTime:video.currentTime,spectra:analysers.map(a=>{
-      const bins=new Uint8Array(a.frequencyBinCount);a.getByteFrequencyData(bins)
-      const get=f=>{const i=Math.round(f*a.fftSize/context.sampleRate);return Math.max(bins[i-1],bins[i],bins[i+1])}
-      return {center:get(880),afterSeek:get(1100),left:get(440),right:get(660),wrong:get(330)}
-    })})
-    window.guestStopProof=()=>{enabled=false;events.abort();stop();input.dispose();video.muted=initialMuted;void context.close()}
+    window.guestAudioProof=()=>({stats,src:video.src,muted:video.muted,paused:video.paused,
+      gain:activeGain?.gain.value,currentTime:video.currentTime,spectra:analyzers.map(a=>{
+        const bins=new Uint8Array(a.frequencyBinCount);a.getByteFrequencyData(bins)
+        const get=f=>{const i=Math.round(f*a.fftSize/a.context.sampleRate);return Math.max(bins[i-1],bins[i],bins[i+1])}
+        return {center:get(880),afterSeek:get(1100),left:get(440),right:get(660),wrong:get(330)}
+      })})
   })
+  assert.equal(await h.locator('#guestAudioPanel').isVisible(),false)
+  await g.locator('#guestAudioPanel summary').click()
+  const begin=Date.now()
+  await g.click('#guestAudioScan')
+  await g.waitForFunction(()=>document.querySelector('#guestAudioTrack').options.length===2)
+  assert.match(await g.locator('#guestAudioTrack option').nth(1).textContent(),/Hindi.*aac.*6ch/i)
+  await g.selectOption('#guestAudioTrack','1')
+  await g.click('#guestAudioApply')
   await Promise.all([h,g].map(page=>page.waitForFunction(()=>!document.querySelector('#play').disabled)))
   const originalSource=await g.locator('#movie').getAttribute('src')
   await g.click('#play')
   await g.waitForFunction(()=>{
-    const x=window.guestAudioProof?.();return x?.spectra?.every(s=>s.center>60)&&x.muted&&x.stats.firstAudioBytes!==null
+    const x=window.guestAudioProof?.();return x?.spectra?.length===2&&x.spectra.every(s=>s.center>60)&&x.muted
   })
   const first=await g.evaluate(()=>window.guestAudioProof())
   assert.equal(first.src,originalSource)
-  assert.ok(first.stats.firstAudioBytes<first.stats.size,'first dialogue before full movie read')
+  assert.ok(first.stats.total<bytes.length,'first dialogue before full movie read')
   assert.ok(first.stats.max<=2*1024**2)
   await h.waitForFunction(()=>!document.querySelector('#movie').paused)
+  // Volume and app call-duck use the same native video.volume property.
+  await g.locator('#volume').fill('0.25')
+  await g.waitForFunction(()=>Math.abs(window.guestAudioProof().gain-.25)<.04)
+  await g.locator('#volume').fill('1')
+  await g.waitForFunction(()=>window.guestAudioProof().gain>.95)
   await g.click('#play')
   await Promise.all([h,g].map(page=>page.waitForFunction(()=>document.querySelector('#movie').paused)))
-  await g.waitForFunction(()=>window.guestAudioProof?.().queued===0)
-  // Existing control changes both native video clocks; guest audio restarts there.
+  await g.waitForFunction(()=>!document.querySelector('#movie').muted)
   await g.evaluate(()=>{const seek=document.querySelector('#seek');seek.value='9';seek.dispatchEvent(new Event('change',{bubbles:true}))})
   await Promise.all([h,g].map(page=>page.waitForFunction(()=>Math.abs(document.querySelector('#movie').currentTime-9)<1)))
   await g.click('#play')
@@ -228,10 +193,21 @@ test('Test-only guest range demux recovers center dialogue from original MKV wit
   const after=await g.evaluate(()=>window.guestAudioProof())
   assert.equal(after.src,originalSource)
   assert.equal(signedWrites,writesBefore)
-  assert.deepEqual(after.stats.errors,[])
-  t.diagnostic('Guest original range proof first='+JSON.stringify(first)+' afterSeek='+JSON.stringify(after)+' elapsedMs='+(Date.now()-begin)+' extraSignedReads='+(signedReads-countBefore))
-  await g.evaluate(()=>window.guestStopProof())
+  t.diagnostic('Guest actual UI speech/center proof originalBytes='+bytes.length+' first='+JSON.stringify(first)+' afterSeek='+JSON.stringify(after)+' elapsedMs='+(Date.now()-begin)+' additionalSignedReads='+(signedReads-countBefore))
+  await g.click('#guestAudioRestore')
   assert.equal(await g.locator('#movie').getAttribute('src'),originalSource)
   assert.equal(await g.locator('#movie').evaluate(v=>v.muted),false)
+  // Re-enable then room-level reload must clean alternate context and retain
+  // ordinary movie viewing, without upload or shared state changes.
+  await g.click('#guestAudioScan')
+  await g.waitForFunction(()=>document.querySelector('#guestAudioTrack').options.length===2)
+  await g.selectOption('#guestAudioTrack','1')
+  await g.click('#guestAudioApply')
+  await g.waitForFunction(()=>document.querySelector('#movie').muted)
+  await g.reload()
+  await g.locator('#resumeRoom').click()
+  await g.waitForFunction(playable)
+  assert.equal(await g.locator('#movie').evaluate(v=>v.muted),false)
+  assert.equal(signedWrites,writesBefore)
   await h.click('#leave')
 })
