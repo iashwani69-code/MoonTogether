@@ -164,6 +164,8 @@ test(
     await open(join(protectedKey), true)
     protectedHost.write({ type: 'leave' })
 
+    const noPasswordSecret = token()
+    await open(join(noPasswordSecret, true, ''), true)
     const customSecret = token()
     const customPassword = 'Moon-Lake 74!'
     const customHost = await open(join(customSecret, true, customPassword))
