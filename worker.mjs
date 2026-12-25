@@ -93,8 +93,11 @@ export class Room extends DurableObject {
     const now = Date.now()
     const limits = this.sockets().map(ws => ws.deserializeAttachment()).filter(a => a && !a.role).map(a => a.joinBy)
     if (this.room) {
-      limits.push(this.room.created + 24 * HOUR)
-      for (const role of ['host','guest']) if (this.room[role]?.expires) limits.push(this.room[role].expires)
+      if(this.room.closed)limits.push(this.room.cleanupAfter)
+      else {
+        limits.push(this.room.created + 24 * HOUR)
+        for (const role of ['host','guest']) if (this.room[role]?.expires) limits.push(this.room[role].expires)
+      }
     }
     if (!limits.length) return this.ctx.storage.deleteAlarm()
     const next = Math.max(now + 100, Math.min(...limits))
@@ -106,6 +109,10 @@ export class Room extends DurableObject {
     for (const ws of this.sockets()) {
       const a = ws.deserializeAttachment()
       if (a && !a.role && a.joinBy <= now) close(ws, 4003, denyText)
+    }
+    if(this.room?.closed){
+      if(this.room.cleanupAfter<=now)await this.finishCloudCleanup()
+      return
     }
     if (this.room && (this.room.created + 24 * HOUR <= now || this.room.host?.expires <= now)) {
       await this.endRoom()
@@ -158,7 +165,7 @@ export class Room extends DurableObject {
   async cloud(request,url,route) {
     if(!this.cloudConfigured())return fail(503)
     const room=this.room, action=url.searchParams.get('action'), auth=request.headers.get('Authorization')?.replace(/^Bearer /,'')
-    if(!room||!token(route))return fail(403)
+    if(!room||room.closed||!token(route))return fail(403)
     const role=auth&&token(auth)&&['host','guest'].find(r=>room[r]?.id&&equal(room[r]?.resume,digest(auth)))
     const store=this.env.CLOUD_MEDIA
     if(action==='read'||action==='part'){
@@ -196,7 +203,7 @@ export class Room extends DurableObject {
     if(action==='upload-url'&&request.method==='POST'&&this.cloudDirect()){
       const index=Number(url.searchParams.get('index')),length=partSize(manifest,index)
       if(manifest.complete||index!==manifest.next||!length||manifest.issued>=3)return fail(429)
-      manifest.issued++;await this.persist()
+      manifest.issued++;manifest.lastIssuedAt=Date.now();await this.persist()
       return json({url:uploadLink(this.env,partKey(manifest.id,index),length)})
     }
     if(action==='commit'&&request.method==='POST'&&this.cloudDirect()){
@@ -229,13 +236,13 @@ export class Room extends DurableObject {
     return fail(405)
   }
   async waitCloudPart(id,index,signal) {
-    const available=()=>this.room?.cloud?.id===id&&this.room.cloud.next>index
+    const available=()=>!this.room?.closed&&this.room?.cloud?.id===id&&this.room.cloud.next>index
     if(available())return
     if(signal.aborted||this.room?.cloud?.id!==id)throw Error('Cloud room closed')
     await new Promise((resolve,reject)=>{
       const cleanup=()=>{clearTimeout(timer);this.cloudWaiters.delete(check);signal.removeEventListener('abort',abort)}
       const abort=()=>{cleanup();reject(Error('Cloud read interrupted'))}
-      const check=()=>{if(available()){cleanup();resolve()}else if(this.room?.cloud?.id!==id)abort()}
+      const check=()=>{if(available()){cleanup();resolve()}else if(this.room?.closed||this.room?.cloud?.id!==id)abort()}
       const timer=setTimeout(abort,120000)
       this.cloudWaiters.add(check);signal.addEventListener('abort',abort,{once:true});check()
     })
@@ -252,16 +259,32 @@ export class Room extends DurableObject {
   }
   async clearCloud() {
     const manifest=this.room?.cloud
-    if(!manifest||!this.cloudConfigured())return
-    // Quota is released only after deletion. Any failure remains fail-closed.
-    try{const keys=Array.from({length:Math.ceil(manifest.size/CHUNK)},(_,i)=>partKey(manifest.id,i));if(this.cloudDirect())await tigrisDelete(this.env,keys);else await this.env.CLOUD_MEDIA.delete(keys);await this.quota({id:manifest.id,op:'release'})}catch{/* storage expiry must also be configured before enabling */}
+    if(!manifest)return true
+    // Preserve the global reservation until confirmed deletion, even if uploads are disabled.
+    try {
+      const keys=Array.from({length:Math.ceil(manifest.size/CHUNK)},(_,i)=>partKey(manifest.id,i))
+      if(manifest.direct)await tigrisDelete(this.env,keys)
+      else await this.env.CLOUD_MEDIA.delete(keys)
+      return (await this.quota({id:manifest.id,op:'release'})).ok
+    } catch { return false }
+  }
+  async finishCloudCleanup() {
+    if(await this.clearCloud())this.room=undefined
+    else this.room.cleanupAfter=Date.now()+10*60000
+    await this.persist()
+    await this.schedule()
   }
   async endRoom() {
     const ids = [this.room?.host?.id, this.room?.guest?.id]
-    await this.clearCloud()
-    this.room = undefined
-    for(const notify of this.cloudWaiters)notify()
+    if(!this.room)return
+    // Revoke room access immediately, but retain quota and objects until all signed PUTs
+    // have expired. Otherwise a valid old PUT could recreate a deleted object.
+    this.room.closed=true
+    this.room.cleanupAfter=Math.max(Date.now(),(this.room.cloud?.lastIssuedAt||0)+130000)
     await this.persist()
+    for(const notify of this.cloudWaiters)notify()
+    if(this.room.cleanupAfter<=Date.now())await this.finishCloudCleanup()
+    else await this.schedule()
     for (const id of ids) {
       const ws = this.session(id)
       if (ws) close(ws, 4001, 'Room closed')
@@ -318,6 +341,7 @@ export class Room extends DurableObject {
           if (!m.host) return close(ws, 4003, denyText)
           this.room = { pin, created: Date.now(), locked: false, failures: {}, generation: 0 }
         }
+        if(this.room.closed)return close(ws,4003,denyText)
         const role = m.host ? 'host' : 'guest', slot = this.room[role]
         if (slot && !equal(slot.resume, resume)) return close(ws, 4003, denyText)
         if (!m.host && !slot) {
@@ -341,7 +365,7 @@ export class Room extends DurableObject {
       }
       const role = a.role, other = role === 'host' ? 'guest' : 'host'
       const room = this.room
-      if (!room || room[role]?.id !== a.id) return close(ws, 4001, 'Room closed')
+      if (!room || room.closed || room[role]?.id !== a.id) return close(ws, 4001, 'Room closed')
       if (m.type === 'leave') {
         if (role === 'host') await this.endRoom()
         else { await this.releaseGuest(); close(ws, 1000, 'Left') }
@@ -373,7 +397,7 @@ export class Room extends DurableObject {
   }
   webSocketClose(ws) { return this.serial(async () => {
     const a = ws.deserializeAttachment()
-    if (a?.role && this.room?.[a.role]?.id === a.id) {
+    if (a?.role && !this.room?.closed && this.room?.[a.role]?.id === a.id) {
       this.room[a.role].id = null
       this.room[a.role].expires = Date.now() + RESERVE
       await this.persist()

@@ -66,3 +66,23 @@ test('Tigris signature matches independent AWS Smithy reference for scoped URLs'
   assert.equal(p.searchParams.get('X-Amz-SignedHeaders'),'content-length;host;if-none-match');assert.equal(p.origin,'https://test-bucket-123.t3.storage.dev')
   assert.equal(p.href.includes(env.TIGRIS_SECRET_KEY),false)
 })
+
+test('Signed direct upload keeps quota and revokes access on room close until expiry', {timeout:45000}, async t=>{
+ const code='fixture-cloud-access';const mf=new Miniflare(convertV4MiniflareOptions({name:'moon-cloud-direct-test',host:'127.0.0.1',port:0,modules:[{type:'ESModule',path:'worker.mjs'},{type:'ESModule',path:'cloud-media.mjs'},{type:'ESModule',path:'tigris-cloud.mjs'}],compatibilityDate:'2026-12-25',compatibilityFlags:['nodejs_compat'],durableObjects:{ROOMS:{className:'Room',useSQLite:true}},bindings:{CLOUD_UPLOAD_ENABLED:'true',TIGRIS_BUCKET:'test-bucket-123',TIGRIS_ACCESS_KEY:'FAKEACCESS',TIGRIS_SECRET_KEY:'fake-secret-test-only',CLOUD_HOST_CODE_HASH:sha(code)}}))
+ t.after(()=>mf.dispose());const origin=(await mf.ready).origin
+ const sockets=[];t.after(()=>sockets.forEach(w=>w.terminate()))
+ async function host(){
+  const secret=random(),route=sha(sha(secret)),resume=random()
+  const ws=new WebSocket(origin.replace(/^http/,'ws')+'/signal?room='+route,{origin});sockets.push(ws)
+  await once(ws,'open');const joined=once(ws,'message');ws.send(JSON.stringify({type:'join',token:secret,host:true,pin:'test-only-93!',resume}));assert.equal(JSON.parse((await joined)[0]).cloudRestricted,true)
+  const request=(action,body,extras={})=>fetch(origin+'/cloud?'+new URLSearchParams({room:route,action,...extras}),{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+resume,'Content-Type':'application/json'},body:body&&JSON.stringify(body)})
+  return {ws,request}
+ }
+ const h=await host(), manifest={size:3_000_000_000,type:'video/mp4',fingerprint:sha('direct-fixture'),accessCode:code}
+ assert.equal((await h.request('init',manifest)).status,200)
+ const url=await h.request('upload-url',null,{index:'0'});assert.equal(url.status,200)
+ assert.equal(new URL((await url.json()).url).searchParams.get('X-Amz-Expires'),'120')
+ const closed=once(h.ws,'close');h.ws.send(JSON.stringify({type:'leave'}));await closed
+ assert.equal((await h.request('upload-url',null,{index:'0'})).status,403)
+ const other=await host();assert.equal((await other.request('init',manifest)).status,429)
+})
