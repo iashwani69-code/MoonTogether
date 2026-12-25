@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { onRequest as signal } from '../pages/functions/signal.js'
+import { onRequest as cloud } from '../pages/functions/cloud.js'
 import { onRequest as health } from '../pages/functions/health.js'
 import { readFileSync } from 'node:fs'
 const origin='https://moontogether.pages.dev'
@@ -26,4 +27,12 @@ test('Pages config isolates previews, keeps requested attribution and limits dyn
   assert.deepEqual(cfg.durable_objects.bindings,[{name:'ROOMS',class_name:'Room',script_name:'moontogether'}])
   assert.equal(cfg.env.preview.durable_objects.bindings.length,0)
   assert.match(readFileSync(new URL('../index.html',import.meta.url),'utf8'), /<footer class="site-credit">Crafted by Akshay Nagar<\/footer>/)
+})
+
+test('Cloud gateway rejects previews and invalid routes',async()=>{
+  const req=(base,key)=>new Request(base+'/cloud?room='+key)
+  assert.equal((await cloud({request:req(origin,route),env})).status,204)
+  assert.equal((await cloud({request:req('https://preview.moontogether.pages.dev',route),env})).status,403)
+  assert.equal((await cloud({request:req(origin,'bad'),env})).status,403)
+  assert.equal((await cloud({request:req(origin,route),env:{PAGES_ORIGIN:origin}})).status,403)
 })

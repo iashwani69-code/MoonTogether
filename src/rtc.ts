@@ -11,6 +11,10 @@ type Options = {
   track: (track: MediaStreamTrack) => void
   disconnected: () => void
   ended: (locked: boolean) => void
+  cloudAvailable?: (available: boolean, restricted:boolean) => void
+  cloudReady?: (url: string, direct: boolean, size: number, type: string) => void
+  cloudComplete?: () => void
+  cloudMessage?: (payload: unknown) => void
 }
 
 const hex = (bytes: Uint8Array) =>
@@ -44,6 +48,7 @@ export function connect(opts: Options) {
     url.searchParams.set('room', await hashToken(host ? await inviteToken(token) : token))
     return url.href
   })()
+  let cloudMode = false
   let socket: WebSocket
   let peer: RTCPeerConnection | undefined
   let generation = 0
@@ -74,6 +79,7 @@ export function connect(opts: Options) {
   function restart(pc: RTCPeerConnection) {
     if (pc !== peer) return
     reset()
+    if (cloudMode) return
     status(peerAttempts >= 2 ? 'Direct connection unavailable · retrying' : 'Reconnecting peers…')
     send({ type: 'restart' })
   }
@@ -143,10 +149,18 @@ export function connect(opts: Options) {
     iceServers: RTCIceServer[]
     candidate: RTCIceCandidateInit
     sdp: string
+    cloud?: boolean
+    cloudRestricted?: boolean
+    access?: string
+    payload?: unknown
+    direct?: boolean
+    size?: number
+    mediaType?: string
   }
   async function receive(m: Signal) {
     if (m.type === 'joined') {
       retries = 0
+      opts.cloudAvailable?.(m.cloud === true,m.cloudRestricted===true)
       if (host && m.locked && locked !== true) {
         locked = true
         opts.ended(true)
@@ -155,6 +169,16 @@ export function connect(opts: Options) {
       status(host ? 'Waiting for guest' : 'Waiting for host')
       return
     }
+    if (m.type === 'cloud-ready' && typeof m.access === 'string' && /^[a-f0-9]{64}$/.test(m.access)) {
+      cloudMode = true
+      const route = new URL(await routeUrl).searchParams.get('room')!
+      const url = new URL('/cloud', location.href)
+      url.searchParams.set('room',route);url.searchParams.set('action','read');url.searchParams.set('access',m.access)
+      opts.cloudReady?.(url.href,m.direct===true,m.size??0,m.mediaType??'video/mp4')
+      return
+    }
+    if (m.type === 'cloud-complete') { opts.cloudComplete?.();return }
+    if (m.type === 'cloud-control') { opts.cloudMessage?.(m.payload);return }
     if (m.type === 'departed') {
       peerAttempts = 0
       reset()
@@ -230,6 +254,38 @@ export function connect(opts: Options) {
   }
   open()
   return {
+    sendCloud(payload: Record<string,unknown>) {
+      if (!cloudMode || socket?.readyState !== WebSocket.OPEN) return false
+      send({type:'cloud-control',payload});return true
+    },
+    async uploadCloud(file: File, progress: (bytes: number)=>void, signal:AbortSignal, accessCode:string) {
+      const route = new URL(await routeUrl).searchParams.get('room')!
+      async function request(action:string, init:RequestInit={}, index?:number) {
+        const url=new URL('/cloud',location.href);url.searchParams.set('room',route);url.searchParams.set('action',action);if(index!==undefined)url.searchParams.set('index',String(index))
+        return fetch(url,{...init,signal,headers:{...init.headers,Authorization:'Bearer '+resume}})
+      }
+      const fingerprint = hex(new Uint8Array(await crypto.subtle.digest('SHA-256',await new Blob([String(file.size),file.slice(0,65536),file.slice(Math.max(0,file.size-65536))]).arrayBuffer())))
+      let res=await request('init',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({size:file.size,type:file.type||'video/mp4',fingerprint,accessCode})})
+      if(res.status===409)res=await request('status')
+      if(!res.ok)throw Error('Cloud capacity unavailable or another file is active')
+      let {next,chunk,complete,fingerprint:storedFingerprint,direct}=await res.json()
+      if(storedFingerprint!==fingerprint)throw Error('Resume requires the same file')
+      if(complete)throw Error('A cloud movie is already ready')
+      for(let i=next;i<Math.ceil(file.size/chunk);i++){
+        let ok=false
+        for(let attempt=0;attempt<3;attempt++){
+          try{const bytes=file.slice(i*chunk,Math.min(file.size,(i+1)*chunk));let part:Response
+            if(direct){const signed=await request('upload-url',{method:'POST'},i);if(!signed.ok)throw Error('Cloud upload limit reached');const {url}=await signed.json();if(new URL(url).origin!=='https://moontogether-private-5274.t3.storage.dev')throw Error('Untrusted cloud destination');await fetch(url,{method:'PUT',body:bytes,headers:{'If-None-Match':'*'},signal,referrerPolicy:'no-referrer'}).catch(e=>{if(signal.aborted)throw e});part=await request('commit',{method:'POST'},i)}else part=await request('chunk',{method:'PUT',body:bytes},i)
+            if(part.ok){ok=true;break}
+            if(part.status===409){const check=await request('status');if(check.ok&&(await check.json()).next===i+1){ok=true;break}}
+            if(part.status<500)throw Error('Upload denied')
+          }catch(e){if(signal.aborted)throw e}
+        }
+        if(!ok)throw Error('Upload interrupted. Select the same file and retry.')
+        progress(Math.min(file.size,(i+1)*chunk))
+      }
+      if(!(await request('finish',{method:'POST'})).ok)throw Error('Cloud upload not finalized')
+    },
     close() {
       stopped = true
       window.clearTimeout(retryTimer)

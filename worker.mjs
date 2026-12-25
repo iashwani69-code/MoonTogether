@@ -2,6 +2,8 @@
 // Only a hash of the invitation is used for routing; credentials remain in WebSocket messages.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { DurableObject } from 'cloudflare:workers'
+import { configured as tigrisConfigured, uploadLink, downloadLink, tigrisHead, tigrisDelete } from './tigris-cloud.mjs'
+import { CHUNK, MAX_CLOUD_BYTES, validManifest, partSize, partKey, readPart, movieResponse, parseRange, cloudControl, fastStart, json, fail } from './cloud-media.mjs'
 
 const HOUR = 3600000
 const RESERVE = 90000
@@ -16,7 +18,7 @@ const guestKey = value => {
 const routeOf = (secret, host) => digest(host ? guestKey(secret) : secret)
 const denyText = 'Invalid invitation or PIN, room unavailable or locked'
 const securityHeaders = {
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; media-src 'self' blob:; img-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://moontogether-private-5274.t3.storage.dev; media-src 'self' blob:; img-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
   'Referrer-Policy': 'no-referrer',
   'Permissions-Policy': 'microphone=(self), camera=(self), geolocation=(), display-capture=(self)',
   'X-Content-Type-Options': 'nosniff',
@@ -49,6 +51,11 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url)
     if (url.pathname === '/health') return ['GET', 'HEAD'].includes(request.method) ? response(204) : response(405)
+    if (url.pathname === '/cloud') {
+      const route = url.searchParams.get('room')
+      if (!token(route)) return response(403)
+      return env.ROOMS.get(env.ROOMS.idFromName(route)).fetch(request)
+    }
     if (url.pathname !== '/signal') return env.ASSETS.fetch(request)
     const route = url.searchParams.get('room')
     if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||
@@ -65,6 +72,7 @@ export class Room extends DurableObject {
     this.env = env
     this.room = undefined
     this.queue = Promise.resolve()
+    this.cloudWaiters = new Set()
     ctx.blockConcurrencyWhile(async () => {
       this.room = await ctx.storage.get('room')
     })
@@ -85,8 +93,11 @@ export class Room extends DurableObject {
     const now = Date.now()
     const limits = this.sockets().map(ws => ws.deserializeAttachment()).filter(a => a && !a.role).map(a => a.joinBy)
     if (this.room) {
-      limits.push(this.room.created + 24 * HOUR)
-      for (const role of ['host','guest']) if (this.room[role]?.expires) limits.push(this.room[role].expires)
+      if(this.room.closed)limits.push(this.room.cleanupAfter)
+      else {
+        limits.push(this.room.created + 24 * HOUR)
+        for (const role of ['host','guest']) if (this.room[role]?.expires) limits.push(this.room[role].expires)
+      }
     }
     if (!limits.length) return this.ctx.storage.deleteAlarm()
     const next = Math.max(now + 100, Math.min(...limits))
@@ -99,6 +110,10 @@ export class Room extends DurableObject {
       const a = ws.deserializeAttachment()
       if (a && !a.role && a.joinBy <= now) close(ws, 4003, denyText)
     }
+    if(this.room?.closed){
+      if(this.room.cleanupAfter<=now)await this.finishCloudCleanup()
+      return
+    }
     if (this.room && (this.room.created + 24 * HOUR <= now || this.room.host?.expires <= now)) {
       await this.endRoom()
     } else if (this.room?.guest?.expires <= now) {
@@ -107,8 +122,12 @@ export class Room extends DurableObject {
   }
   async fetch(request) {
     return this.serial(async () => {
+      const url = new URL(request.url)
+      // This internal hostname is never reachable through the public gateway.
+      if (url.origin === 'https://internal.moon' && url.pathname === '/budget') return this.budget(request)
       await this.expire()
-      const url = new URL(request.url), route = url.searchParams.get('room')
+      const route = url.searchParams.get('room')
+      if (url.pathname === '/cloud') return this.cloud(request, url, route)
       if (!token(route) || request.headers.get('Origin') !== url.origin ||
           request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return response(403)
       if (this.sockets().length >= 12) return response(429)
@@ -119,10 +138,153 @@ export class Room extends DurableObject {
       return new Response(null, { status: 101, webSocket: client })
     })
   }
+  cloudConfigured() { return this.env.CLOUD_UPLOAD_ENABLED === 'true' && (!!this.env.CLOUD_MEDIA || (tigrisConfigured(this.env)&&token(this.env.CLOUD_HOST_CODE_HASH))) }
+  cloudDirect() { return !this.env.CLOUD_MEDIA && tigrisConfigured(this.env) }
+  quota(payload) {
+    return this.env.ROOMS.get(this.env.ROOMS.idFromName('internal-cloud-budget-v1')).fetch('https://internal.moon/budget',{method:'POST',body:JSON.stringify(payload)})
+  }
+  async budget(request) {
+    if(request.method!=='POST')return fail(405)
+    const m=await request.json(), month=new Date().toISOString().slice(0,7)
+    const b=await this.ctx.storage.get('cloud-budget')||{month,active:{},writes:0,reads:0}
+    if(b.month!==month){b.month=month;b.writes=0;b.reads=0}
+    if(typeof m.id!=='string'||!token(m.id))return fail(400)
+    if(m.op==='reserve'){
+      if(b.active[m.id]||!validManifest(m.size,m.type)||Object.values(b.active).reduce((a,c)=>a+c,0)+m.size>MAX_CLOUD_BYTES)return fail(429)
+      const writes=3*Math.ceil(m.size/CHUNK)
+      if(b.writes+writes>8000)return fail(429)
+      b.active[m.id]=m.size;b.writes+=writes
+    }else if(m.op==='reads'){
+      if(!b.active[m.id]||!Number.isSafeInteger(m.count)||m.count<1||b.reads+m.count>80000)return fail(429)
+      b.reads+=m.count
+    }else if(m.op==='release'){delete b.active[m.id]}
+    else return fail(400)
+    await this.ctx.storage.put('cloud-budget',b)
+    return json({ok:true})
+  }
+  async cloud(request,url,route) {
+    if(!this.cloudConfigured())return fail(503)
+    const room=this.room, action=url.searchParams.get('action'), auth=request.headers.get('Authorization')?.replace(/^Bearer /,'')
+    if(!room||room.closed||!token(route))return fail(403)
+    const role=auth&&token(auth)&&['host','guest'].find(r=>room[r]?.id&&equal(room[r]?.resume,digest(auth)))
+    const store=this.env.CLOUD_MEDIA
+    if(action==='read'||action==='part'){
+      const key=url.searchParams.get('access'), readRole=token(key)&&['host','guest'].find(r=>room[r]?.id&&room[r]?.cloudRead&&equal(room[r].cloudRead,digest(key)))
+      if(!readRole||!(room.cloud?.complete||room.cloud?.playable)||!['GET','HEAD'].includes(request.method))return fail(403)
+      if(this.cloudDirect()){
+        if(action!=='part'||request.method!=='GET')return fail(405)
+        const index=Number(url.searchParams.get('index')),length=partSize(room.cloud,index)
+        if(!length)return fail(416)
+        if(index>=room.cloud.next)return fail(425)
+        if(!(await this.quota({id:room.cloud.id,op:'reads',count:1})).ok)return fail(429)
+        return json({url:downloadLink(this.env,partKey(room.cloud.id,index)),length})
+      }
+      if(action!=='read')return fail(405)
+      if(request.method==='GET'){
+        const bounds=parseRange(request.headers.get('Range'),room.cloud.size)
+        if(bounds){const count=Math.floor(bounds[1]/CHUNK)-Math.floor(bounds[0]/CHUNK)+1;if(!(await this.quota({id:room.cloud.id,op:'reads',count})).ok)return fail(429)}
+      }
+      return movieResponse(request,room.cloud,store,(index,signal)=>this.waitCloudPart(room.cloud.id,index,signal))
+    }
+    if(role!=='host'||(request.method!=='GET'&&request.headers.get('Origin')!==url.origin))return fail(403)
+    if(action==='init'&&request.method==='POST'){
+      if(room.cloud)return fail(409)
+      const m=await request.json().catch(()=>null)
+      if(!m||!validManifest(m.size,m.type)||!token(m.fingerprint))return fail(400)
+      if(this.cloudDirect()&&(typeof m.accessCode!=='string'||m.accessCode.length>128||!equal(digest(m.accessCode),this.env.CLOUD_HOST_CODE_HASH)))return fail(403)
+      const id=randomBytes(32).toString('hex')
+      if(!(await this.quota({id,op:'reserve',size:m.size,type:m.type})).ok)return fail(429)
+      room.cloud={id,size:m.size,type:m.type,fingerprint:m.fingerprint,next:0,complete:false,direct:this.cloudDirect(),issued:0}
+      await this.persist();return json({chunk:CHUNK,next:0,fingerprint:m.fingerprint,direct:room.cloud.direct})
+    }
+    const manifest=room.cloud
+    if(!manifest)return fail(404)
+    if(action==='status'&&request.method==='GET')return json({next:manifest.next,chunk:CHUNK,complete:manifest.complete,fingerprint:manifest.fingerprint,direct:manifest.direct})
+    if(action==='upload-url'&&request.method==='POST'&&this.cloudDirect()){
+      const index=Number(url.searchParams.get('index')),length=partSize(manifest,index)
+      if(manifest.complete||index!==manifest.next||!length||manifest.issued>=3)return fail(429)
+      manifest.issued++;manifest.lastIssuedAt=Date.now();await this.persist()
+      return json({url:uploadLink(this.env,partKey(manifest.id,index),length)})
+    }
+    if(action==='commit'&&request.method==='POST'&&this.cloudDirect()){
+      const index=Number(url.searchParams.get('index')),length=partSize(manifest,index)
+      if(manifest.complete||index!==manifest.next||!length||!manifest.issued)return fail(409)
+      if(!(await this.quota({id:manifest.id,op:'reads',count:1})).ok)return fail(429)
+      const object=await tigrisHead(this.env,partKey(manifest.id,index))
+      if(!object.ok||Number(object.headers.get('Content-Length'))!==length)return fail(409)
+      let early=false
+      if(index===0&&manifest.type==='video/mp4'){
+        if(!(await this.quota({id:manifest.id,op:'reads',count:1})).ok)return fail(429)
+        const part=await fetch(downloadLink(this.env,partKey(manifest.id,index)))
+        if(part.ok)early=fastStart(new Uint8Array(await part.arrayBuffer()))
+      }
+      manifest.next++;manifest.issued=0;if(early)manifest.playable=true
+      await this.persist();if(early)await this.publishCloud();return json({next:manifest.next})
+    }
+    if(action==='chunk'&&request.method==='PUT'&&!this.cloudDirect()){
+      const index=Number(url.searchParams.get('index'))
+      if(manifest.complete||index!==manifest.next)return fail(409)
+      const expected=partSize(manifest,index), data=await readPart(request,expected)
+      if(!data)return fail(400)
+      await store.put(partKey(manifest.id,index),data)
+      manifest.next++;const early=index===0&&manifest.type==='video/mp4'&&fastStart(data);if(early)manifest.playable=true;await this.persist();for(const notify of this.cloudWaiters)notify();if(early)await this.publishCloud();return json({next:manifest.next})
+    }
+    if(action==='finish'&&request.method==='POST'){
+      if(manifest.next!==Math.ceil(manifest.size/CHUNK))return fail(409)
+      manifest.complete=true;await this.persist();if(!manifest.playable)await this.publishCloud();else for(const role of ['host','guest'])send(this.socket(role),{type:'cloud-complete'});return json({ok:true})
+    }
+    return fail(405)
+  }
+  async waitCloudPart(id,index,signal) {
+    const available=()=>!this.room?.closed&&this.room?.cloud?.id===id&&this.room.cloud.next>index
+    if(available())return
+    if(signal.aborted||this.room?.cloud?.id!==id)throw Error('Cloud room closed')
+    await new Promise((resolve,reject)=>{
+      const cleanup=()=>{clearTimeout(timer);this.cloudWaiters.delete(check);signal.removeEventListener('abort',abort)}
+      const abort=()=>{cleanup();reject(Error('Cloud read interrupted'))}
+      const check=()=>{if(available()){cleanup();resolve()}else if(this.room?.closed||this.room?.cloud?.id!==id)abort()}
+      const timer=setTimeout(abort,120000)
+      this.cloudWaiters.add(check);signal.addEventListener('abort',abort,{once:true});check()
+    })
+  }
+  async publishCloud(onlyRole) {
+    if(!(this.room?.cloud?.complete||this.room?.cloud?.playable))return
+    for(const role of onlyRole?[onlyRole]:['host','guest']){
+      const slot=this.room[role], ws=this.socket(role)
+      if(!slot||!ws)continue
+      const read=randomBytes(32).toString('hex');slot.cloudRead=digest(read)
+      send(ws,{type:'cloud-ready',access:read,size:this.room.cloud.size,mediaType:this.room.cloud.type,direct:this.room.cloud.direct})
+    }
+    await this.persist()
+  }
+  async clearCloud() {
+    const manifest=this.room?.cloud
+    if(!manifest)return true
+    // Preserve the global reservation until confirmed deletion, even if uploads are disabled.
+    try {
+      const keys=Array.from({length:Math.ceil(manifest.size/CHUNK)},(_,i)=>partKey(manifest.id,i))
+      if(manifest.direct)await tigrisDelete(this.env,keys)
+      else await this.env.CLOUD_MEDIA.delete(keys)
+      return (await this.quota({id:manifest.id,op:'release'})).ok
+    } catch { return false }
+  }
+  async finishCloudCleanup() {
+    if(await this.clearCloud())this.room=undefined
+    else this.room.cleanupAfter=Date.now()+10*60000
+    await this.persist()
+    await this.schedule()
+  }
   async endRoom() {
     const ids = [this.room?.host?.id, this.room?.guest?.id]
-    this.room = undefined
+    if(!this.room)return
+    // Revoke room access immediately, but retain quota and objects until all signed PUTs
+    // have expired. Otherwise a valid old PUT could recreate a deleted object.
+    this.room.closed=true
+    this.room.cleanupAfter=Math.max(Date.now(),(this.room.cloud?.lastIssuedAt||0)+130000)
     await this.persist()
+    for(const notify of this.cloudWaiters)notify()
+    if(this.room.cleanupAfter<=Date.now())await this.finishCloudCleanup()
+    else await this.schedule()
     for (const id of ids) {
       const ws = this.session(id)
       if (ws) close(ws, 4001, 'Room closed')
@@ -179,6 +341,7 @@ export class Room extends DurableObject {
           if (!m.host) return close(ws, 4003, denyText)
           this.room = { pin, created: Date.now(), locked: false, failures: {}, generation: 0 }
         }
+        if(this.room.closed)return close(ws,4003,denyText)
         const role = m.host ? 'host' : 'guest', slot = this.room[role]
         if (slot && !equal(slot.resume, resume)) return close(ws, 4003, denyText)
         if (!m.host && !slot) {
@@ -194,14 +357,15 @@ export class Room extends DurableObject {
         await this.persist()
         const old = this.session(slot?.id)
         if (old && old !== ws) close(old, 4001, 'Session replaced')
-        send(ws, { type: 'joined', locked: this.room.locked })
+        send(ws, { type: 'joined', locked: this.room.locked, cloud: this.cloudConfigured(), cloudRestricted: this.cloudConfigured()&&this.cloudDirect() })
+        await this.publishCloud(role)
         await this.start()
         await this.schedule()
         return
       }
       const role = a.role, other = role === 'host' ? 'guest' : 'host'
       const room = this.room
-      if (!room || room[role]?.id !== a.id) return close(ws, 4001, 'Room closed')
+      if (!room || room.closed || room[role]?.id !== a.id) return close(ws, 4001, 'Room closed')
       if (m.type === 'leave') {
         if (role === 'host') await this.endRoom()
         else { await this.releaseGuest(); close(ws, 1000, 'Left') }
@@ -209,6 +373,9 @@ export class Room extends DurableObject {
       } else if (m.type === 'lock' && role === 'host' && typeof m.value === 'boolean') {
         room.locked = m.value
         await this.persist()
+      } else if (m.type === 'cloud-control' && (room.cloud?.complete||room.cloud?.playable)) {
+        const payload=cloudControl(m.payload,role==='host')
+        if(payload)send(this.socket(other),{type:'cloud-control',payload})
       } else if (m.generation === room.generation) {
         if (m.type === 'restart') {
           if (!allowance(a.rate, 'restart', 10)) return close(ws, 4008, 'Restart limit reached')
@@ -230,7 +397,7 @@ export class Room extends DurableObject {
   }
   webSocketClose(ws) { return this.serial(async () => {
     const a = ws.deserializeAttachment()
-    if (a?.role && this.room?.[a.role]?.id === a.id) {
+    if (a?.role && !this.room?.closed && this.room?.[a.role]?.id === a.id) {
       this.room[a.role].id = null
       this.room[a.role].expires = Date.now() + RESERVE
       await this.persist()
