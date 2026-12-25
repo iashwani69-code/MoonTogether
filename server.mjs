@@ -179,7 +179,7 @@ wss.on('connection', (ws) => {
         !token(m.resume) ||
         typeof m.host !== 'boolean' ||
         typeof m.pin !== 'string' ||
-        (m.pin && (m.pin.length < 4 || m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin)))
+        (m.pin.length < 4 || m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin))
       )
         return deny()
       const key = m.host ? digest(m.token).toString('hex') : m.token

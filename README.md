@@ -13,9 +13,9 @@
 
 ## Watch together
 
-1. Enter a nickname, optionally set a 4–8 digit PIN and create a room.
+1. Enter a nickname, choose a custom 4–64 character room password (or leave it blank to generate a secure one automatically), and create a room.
 2. Choose a local movie. Start with H.264 and AAC in an MP4. Both browsers need to decode the source.
-3. Use **Invite** to share the private link. Send the PIN separately. Your guest opens the link and enters a nickname and PIN. Lock the room after they join.
+3. Use **Invite** to share the private link. Send the room password separately. Your guest opens the link and enters a nickname and PIN. Lock the room after they join.
 4. Wait for buffering, then press **Play**. Either person can pause, seek or skip ten seconds. The host can restrict controls in **Viewing settings**.
 5. Enable camera or mic as needed. Share a small image or GIF with **+**, reply with ↩ or react with a heart. Use theater mode to retain overlays. Closing the host tab ends the session.
 

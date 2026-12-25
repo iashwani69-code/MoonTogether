@@ -46,6 +46,9 @@ const messages = chat(send, () => peer),
 function configureGuestUi() {
   el('joinToggle').hidden = true
   el('joinEntry').hidden = true
+  el('passwordHelp').hidden = true
+  input('pin').required = true
+  input('pin').placeholder = 'Host password'
   el('ready').textContent = 'Waiting for movie…'
   el('countdown').hidden = true
   el('headline').textContent = 'Your movie date awaits.'
@@ -55,7 +58,7 @@ function configureGuestUi() {
   input('hostOnly').disabled = true
 }
 if (!host) configureGuestUi()
-const validRoomPassword = (value: string) => !value || (value.length >= 4 && value.length <= 64 && !/[\u0000-\u001f\u007f]/.test(value))
+const validRoomPassword = (value: string) => (value.length >= 4 && value.length <= 64 && !/[\u0000-\u001f\u007f]/.test(value))
 function toRoomId(hex: string) {
   const bytes = hex.match(/../g)!.map(part => parseInt(part, 16))
   return 'MT1-' + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -285,7 +288,11 @@ let session: ReturnType<typeof connect>
 el('entry').onsubmit = (e) => {
   e.preventDefault()
   if (!/^[a-f0-9]{64}$/.test(token)) return notice('Invalid invitation.')
-  const pin = input('pin').value
+  let pin = input('pin').value
+  if (host && !pin) {
+    pin = 'MT-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('')
+    input('pin').value = pin
+  }
   if (!validRoomPassword(pin))
     return notice('Use 4 to 64 characters for your room PIN or password.')
   name = input('nickname').value.trim().slice(0, 32)
@@ -428,10 +435,33 @@ el('inviteCopyId').onclick = async () => {
     el('inviteStatus').textContent = 'Select and copy the Room ID manually.'
   }
 }
+el('inviteRevealPassword').onclick = () => {
+  const password = input('invitePassword')
+  const show = password.type === 'password'
+  password.type = show ? 'text' : 'password'
+  el('inviteRevealPassword').setAttribute('aria-pressed', String(show))
+  el('inviteRevealPassword').textContent = show ? 'Hide password' : 'Show password'
+}
+el('inviteCopyPassword').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(input('invitePassword').value)
+    el('inviteStatus').textContent = 'Password copied. Share separately.'
+  } catch {
+    input('invitePassword').type = 'text'
+    el('inviteRevealPassword').setAttribute('aria-pressed', 'true')
+    el('inviteRevealPassword').textContent = 'Hide password'
+    input('invitePassword').focus()
+    input('invitePassword').select()
+  }
+}
 el('inviteClose').onclick = () => {
   el('invitePanel').hidden = true
   input('inviteLink').value = ''
   input('inviteRoomId').value = ''
+  input('invitePassword').value = ''
+  input('invitePassword').type = 'password'
+  el('inviteRevealPassword').setAttribute('aria-pressed', 'false')
+  el('inviteRevealPassword').textContent = 'Show password'
   el('inviteStatus').textContent = ''
 }
 el('share').onclick = async () => {
@@ -442,6 +472,7 @@ el('share').onclick = async () => {
   const url = location.origin + location.pathname + '#' + guestToken
   input('inviteLink').value = url
   input('inviteRoomId').value = toRoomId(guestToken)
+  input('invitePassword').value = input('pin').value
   el('invitePanel').hidden = false
   // Keep the original share action, but also display the link for manual copying.
   if (navigator.share) {

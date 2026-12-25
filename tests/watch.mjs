@@ -116,11 +116,13 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
     const result = await h.evaluate(() => {
       const overflow = document.documentElement.scrollWidth > innerWidth + 1
       const selectors = ['#entry','#create','#joinToggle','#joinEntry','#joinNickname','#joinLink','#joinPin','#joinEntry button[type=submit]']
-      return { overflow, clipped: selectors.filter(selector => {
+      const fields = [...document.querySelectorAll('#entry > label > div')].map(e=>e.getBoundingClientRect())
+      return { overflow, aligned: Math.abs(fields[0].top-fields[1].top)<1 && Math.abs(fields[0].height-fields[1].height)<1, clipped: selectors.filter(selector => {
         const e = document.querySelector(selector), r=e?.getBoundingClientRect()
         return !r || r.width <= 0 || r.left < -1 || r.right > innerWidth + 1
       }) }
     })
+    assert.equal(result.aligned, true, 'misaligned nickname and password at ' + width + 'x' + height)
     assert.equal(result.overflow, false, 'horizontal overflow at ' + width + 'x' + height)
     assert.deepEqual(result.clipped, [], 'clipped controls at ' + width + 'x' + height)
     console.log('Responsive landing + Join checked', width + 'x' + height)
@@ -144,6 +146,12 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
     await p.fill('#nickname', n)
     await p.click('#create')
   }
+  const autoHost = await b.newPage()
+  await autoHost.goto(url)
+  await enter(autoHost, 'Auto Host')
+  await autoHost.waitForFunction(() => !document.querySelector('#room').hidden)
+  assert.match(await autoHost.locator('#pin').inputValue(), /^MT-[a-f0-9]{24}$/)
+  await autoHost.close()
   await h.fill('#pin', 'Moon-Lake 74!')
   await enter(h, 'Luna')
   assert.equal(await h.locator('#room #play').evaluate(el => getComputedStyle(el).animationName), 'none')
@@ -154,6 +162,10 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
   const invite = await h.evaluate(() => navigator.clipboard.readText())
   assert.ok(invite.startsWith(url + '#'))
   assert.equal(await h.locator('#inviteLink').inputValue(), invite)
+  assert.equal(await h.locator('#invitePassword').inputValue(), 'Moon-Lake 74!')
+  assert.equal(await h.locator('#invitePassword').getAttribute('type'), 'password')
+  await h.click('#inviteRevealPassword')
+  assert.equal(await h.locator('#invitePassword').getAttribute('type'), 'text')
   const roomId = await h.locator('#inviteRoomId').inputValue()
   assert.match(roomId, /^MT1-[A-Za-z0-9_-]{43}$/)
   await h.click('#inviteClose')
