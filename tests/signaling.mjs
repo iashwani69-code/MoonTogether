@@ -12,9 +12,10 @@ import { join as pathJoin } from 'node:path'
 const origin = 'http://127.0.0.1:3721'
 const endpoint = 'ws://127.0.0.1:3721/signal'
 const cloudflare = process.env.MOON_CLOUDFLARE_TEST === '1'
-const routedEndpoint = (payload) => !cloudflare ? endpoint : endpoint + '?room=' + (typeof payload.token === 'string' && /^[a-f0-9]{64}$/.test(payload.token) ? invite(payload.host ? invite(payload.token) : payload.token) : token())
+const routedEndpoint = (payload) => !cloudflare ? endpoint : endpoint + '?room=' + (typeof payload.token === 'string' && /^(?:[a-f0-9]{64}|v2-[a-f0-9]{20}|v2-[a-f0-9]{64})$/.test(payload.token) ? invite(payload.host ? guestKey(payload.token) : payload.token) : token())
 const token = () => randomBytes(32).toString('hex')
 const invite = (secret) => createHash('sha256').update(secret).digest('hex')
+const guestKey = secret => secret.startsWith('v2-') ? 'v2-' + invite(secret).slice(0,20) : invite(secret)
 const join = (key, host = false, pin = '1234', resume = token()) => ({
   type: 'join',
   token: key,
@@ -174,6 +175,19 @@ test(
     await customGuest.read('start')
     await customHost.read('start')
     customHost.write({ type: 'leave' })
+
+    // Version 2 short guest token is distinct from the full host and resume secrets.
+    const shortHostSecret = 'v2-' + token()
+    const shortGuestKey = guestKey(shortHostSecret)
+    const shortPassword = 'Private Moon 63!'
+    const shortHost = await open(join(shortHostSecret, true, shortPassword))
+    await open(join(shortGuestKey, true, shortPassword), true)
+    await open(join(shortGuestKey, false, 'wrong'), true)
+    const shortGuest = await open(join(shortGuestKey, false, shortPassword))
+    await shortGuest.read('start')
+    await shortHost.read('start')
+    await open(join(shortGuestKey, false, shortPassword), true)
+    shortHost.write({ type: 'leave' })
 
     const full = 'x'.repeat(60000)
     for (let i = 0; i < 18; i++) other.write({ type: 'invalid', full })
