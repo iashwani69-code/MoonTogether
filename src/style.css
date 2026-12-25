@@ -1087,3 +1087,10 @@ details input {
 .invite-panel label { font-size:12px; font-weight:400; }
 
 .invite-panel #inviteRoomId { font-family: monospace; font-size:12px; }
+
+/* Align name and password controls even if labels wrap. */
+#entry { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+#entry > label { display:flex; flex-direction:column; justify-content:space-between; min-width:0; }
+#entry > label > div { flex:none; margin-top:8px; }
+#entry .password-help { grid-column:1/-1; font-size:12px; margin-top:-8px; line-height:1.35; }
+.invite-panel { max-height:calc(100dvh - 82px); overflow-y:auto; }
