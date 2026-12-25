@@ -22,9 +22,13 @@ const movie = el<HTMLVideoElement>('movie'),
   seek = input('seek')
 bindTracks(movie, notice)
 let dc: RTCDataChannel | undefined, pc: RTCPeerConnection | undefined
-let cloudActive = false, cloudPeer = false, cloudSource = '', cloudAvailable = false, cloudRestricted = false
+let cloudActive = false, cloudPeer = false, cloudAvailable = false, cloudRestricted = false
 let cloudUpload: AbortController | undefined
-let cloudCleanup=()=>{}
+let cloudPlayback: AbortController | undefined
+function cloudCleanup() {
+  cloudPlayback?.abort()
+  cloudPlayback = undefined
+}
 const hasControl = () => cloudActive ? cloudPeer : !!dc
 let source: File | null = null,
   cleanup = () => {},
@@ -168,6 +172,7 @@ movie.onerror = () => {
 let buffered = false,
   lastCorrection = 0
 movie.addEventListener('moonbuffer', (e) => {
+  if (cloudActive) return
   const { ready, seconds, target } = (e as CustomEvent).detail
   buffered =
     ready || (buffered && playing && seconds > 2 && movie.readyState >= 2)
@@ -331,14 +336,49 @@ el('entry').onsubmit = (e) => {
     host,
     pin,
     cloudAvailable: (available,restricted) => { cloudAvailable = available;cloudRestricted=restricted; el('cloudUpload').hidden = !host || !available || !source;input('cloudAccessCode').hidden=!host||!available||!restricted||!source; },
-    cloudReady: async (url,direct,size,type) => {
-      const previous=cloudActive?movie.currentTime:0
-      if(movie.src.startsWith('blob:'))URL.revokeObjectURL(movie.src)
-      cloudActive=true; cloudSource=url; cloudPeer=false; waiting=true; applied=-1; buffered=false;
-      movie.pause();movie.removeAttribute('data-local');cloudCleanup();try{if(direct)cloudCleanup=await attachCloudSource(movie,url,size,type);else{movie.src=url;movie.load()}}catch{notice('Private cloud playback unavailable on this browser.');return}if(host&&previous>0)movie.addEventListener('loadedmetadata',()=>{movie.currentTime=Math.min(previous,movie.duration)},{once:true});
-      el('ready').textContent='Private cloud movie ready';el('status').textContent='Cloud playback · waiting for partner';
-      if(!cloudUpload)el('cloudUpload').hidden=true;input('file').disabled=true;
-      send({type:'hello',name});
+    cloudReady: async (url, direct, size, type) => {
+      const previous = cloudActive ? movie.currentTime : 0
+      // Stop the peer player before attaching a cloud source. Its buffer
+      // notifications and any in-flight setup belong to the previous movie.
+      generation++
+      cleanup()
+      cleanup = () => {}
+      cloudCleanup()
+      const playback = new AbortController()
+      cloudPlayback = playback
+      const { signal } = playback
+      if (movie.src.startsWith('blob:')) URL.revokeObjectURL(movie.src)
+      cloudActive = true
+      cloudPeer = false
+      waiting = true
+      applied = -1
+      buffered = false
+      movie.pause()
+      movie.onloadeddata = null
+      movie.removeAttribute('data-local')
+      el('ready').textContent = 'Loading private cloud movie…'
+      el('status').textContent = 'Cloud playback · waiting for partner'
+      if (!cloudUpload) el('cloudUpload').hidden = true
+      input('file').disabled = true
+      if (host && previous > 0) {
+        movie.addEventListener('loadedmetadata', () => {
+          movie.currentTime = Math.min(previous, movie.duration)
+        }, { once: true, signal })
+      }
+      movie.addEventListener('loadeddata', () => {
+        el('ready').textContent = 'Private cloud movie ready'
+      }, { once: true, signal })
+      try {
+        if (direct) await attachCloudSource(movie, url, size, type, signal)
+        else {
+          movie.src = url
+          movie.load()
+        }
+      } catch {
+        if (!signal.aborted) notice('Private cloud playback unavailable on this browser.')
+        return
+      }
+      if (!signal.aborted) send({ type: 'hello', name })
     },
     cloudComplete: () => { input('cloudAccessCode').hidden=true;el('ready').textContent='Private cloud upload complete';el('cloudUpload').hidden=true; },
     cloudMessage: (payload) => receive(JSON.stringify(payload)),
@@ -358,6 +398,16 @@ el('entry').onsubmit = (e) => {
     ended(locked) {
       call.close()
       clearInterval(countdown)
+      if (!locked && cloudActive) {
+        cloudCleanup()
+        cloudUpload?.abort()
+        cloudActive = cloudPeer = playing = buffered = false
+        waiting = true
+        movie.pause()
+        movie.removeAttribute('src')
+        movie.load()
+        el('ready').textContent = 'Cloud playback ended'
+      }
       if (locked) {
         el('lock').setAttribute('aria-pressed', 'true')
         notice('Room locked. Unlock to admit another guest.')
@@ -617,7 +667,11 @@ setInterval(() => {
     )
       void reconcile()
     else state()
-    if (!host) availability((cloudActive || buffered) && movie.readyState >= 2)
+    if (!host) {
+      // A seek within already buffered data need not fire another canplay.
+      if (cloudActive) buffered = !movie.seeking && movie.readyState >= 2
+      availability(buffered && movie.readyState >= 2)
+    }
   }
 }, 500)
 let frames = 0,

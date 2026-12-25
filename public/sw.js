@@ -42,11 +42,15 @@ async function stream({ clientId, request }, key) {
     port.close()
     rejectRead?.(new Error('Stream interrupted'))
   }
-  function read(offset) {
+  // Only newer cloud pages support bounded reads. Peer streams and older
+  // pages expect a numeric offset and retain the original timeout.
+  let boundedReads = false
+  function read(offset, end) {
     return new Promise((resolve, reject) => {
       if (closed) return reject(new Error('Stream closed'))
       rejectRead = reject
-      timer = setTimeout(close, 45000)
+      // Cloud parts can wait 120 s for commit, then need time to download.
+      timer = setTimeout(close, boundedReads ? 150000 : 45000)
       port.onmessage = ({ data }) => {
         clearTimeout(timer)
         rejectRead = null
@@ -56,11 +60,13 @@ async function stream({ clientId, request }, key) {
         } else resolve(data)
       }
       if (offset === undefined) client.postMessage({ stream: key }, [port2])
-      else port.postMessage(offset)
+      else port.postMessage(boundedReads ? { offset, end } : offset)
     })
   }
   request.signal.addEventListener('abort', close, { once: true })
-  const { size, type } = await read()
+  const metadata = await read()
+  const { size, type } = metadata
+  boundedReads = metadata.boundedReads === true
   const value = request.headers.get('Range')
   const bounds = range(value, size)
   if (!bounds) {
@@ -88,9 +94,17 @@ async function stream({ clientId, request }, key) {
     ? null
     : new ReadableStream({
         async pull(controller) {
-          const chunk = await read(cursor)
+          const chunk = await read(cursor, end)
           // Both direct-cloud ArrayBuffers and peer-stream Uint8Arrays are valid.
-          const bytes = new Uint8Array(chunk.buffer || chunk, chunk.byteOffset || 0, chunk.byteLength).subarray(0, end - cursor + 1)
+          const bytes = new Uint8Array(
+            chunk.buffer || chunk,
+            chunk.byteOffset || 0,
+            chunk.byteLength,
+          ).subarray(0, end - cursor + 1)
+          if (!bytes.byteLength) {
+            close()
+            throw new Error('Empty movie range')
+          }
           cursor += bytes.byteLength
           controller.enqueue(bytes)
           if (cursor > end) {
