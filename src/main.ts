@@ -21,6 +21,9 @@ const movie = el<HTMLVideoElement>('movie'),
   seek = input('seek')
 bindTracks(movie, notice)
 let dc: RTCDataChannel | undefined, pc: RTCPeerConnection | undefined
+let cloudActive = false, cloudPeer = false, cloudSource = '', cloudAvailable = false
+let cloudUpload: AbortController | undefined
+const hasControl = () => cloudActive ? cloudPeer : !!dc
 let source: File | null = null,
   cleanup = () => {},
   generation = 0
@@ -37,6 +40,7 @@ let name = '',
   lastPing = 0
 const metrics: Record<string, string> = {}
 function send(data: Record<string, unknown>) {
+  if (cloudActive && ['hello','ping','pong','state','action','buffer'].includes(String(data.type))) return session?.sendCloud(data) ?? false
   if (dc?.readyState !== 'open' || dc.bufferedAmount > 512000) return false
   dc.send(JSON.stringify(data))
   return true
@@ -105,7 +109,7 @@ function state() {
     })
 }
 async function reconcile() {
-  if (!playing || waiting || blocked || !dc || movie.readyState < 2) {
+  if (!playing || waiting || blocked || !hasControl() || movie.readyState < 2) {
     movie.pause()
     state()
     return
@@ -121,7 +125,7 @@ async function reconcile() {
   state()
 }
 function action(op: string, time = movie.currentTime) {
-  if (!dc || !Number.isFinite(movie.duration))
+  if (!hasControl() || !Number.isFinite(movie.duration))
     return notice('Wait for both viewers and a playable movie.')
   if (!host) {
     if (solo) return notice('Playback is host controlled.')
@@ -148,6 +152,7 @@ movie.onwaiting = () => {
 }
 movie.oncanplay = () => {
   if (host) availability(true)
+  else if (cloudActive) { buffered=true; availability(true) }
 }
 movie.onended = () => {
   if (host) action('pause')
@@ -181,6 +186,7 @@ function receive(raw: unknown) {
           input('buffer').value = String(m.seconds)
         break
       case 'hello':
+        if (cloudActive && !cloudPeer) { cloudPeer = true; send({type:'hello',name}); if(host)state() }
         peer = String(m.name).slice(0, 32)
         el('status').textContent = 'With ' + peer
         break
@@ -295,6 +301,7 @@ function disconnect() {
   cleanup = () => {}
   dc = undefined
   pc = undefined
+  if(cloudActive){call.disconnect();return}
   waiting = true
   playing = false
   buffered = false
@@ -321,7 +328,20 @@ el('entry').onsubmit = (e) => {
     token,
     host,
     pin,
+    cloudAvailable: (available) => { cloudAvailable = available; el('cloudUpload').hidden = !host || !available || !source; },
+    cloudReady: (url) => {
+      const previous=cloudActive?movie.currentTime:0
+      if(movie.src.startsWith('blob:'))URL.revokeObjectURL(movie.src)
+      cloudActive=true; cloudSource=url; cloudPeer=false; waiting=true; applied=-1; buffered=false;
+      movie.pause();movie.removeAttribute('data-local');movie.src=url;movie.load();if(host&&previous>0)movie.addEventListener('loadedmetadata',()=>{movie.currentTime=Math.min(previous,movie.duration)},{once:true});
+      el('ready').textContent='Private cloud movie ready';el('status').textContent='Cloud playback · waiting for partner';
+      if(!cloudUpload)el('cloudUpload').hidden=true;input('file').disabled=true;
+      send({type:'hello',name});
+    },
+    cloudComplete: () => { el('ready').textContent='Private cloud upload complete';el('cloudUpload').hidden=true; },
+    cloudMessage: (payload) => receive(JSON.stringify(payload)),
     status: (s) => {
+      if(cloudActive){if(/Waiting|Reconnecting to room|left|closed/i.test(s)){cloudPeer=false;waiting=true;movie.pause();el('status').textContent=s;}return}
       el('status').textContent = s
       if (!host && s.startsWith('Invalid invitation')) {
         call.close()
@@ -348,6 +368,7 @@ el('entry').onsubmit = (e) => {
       pc = connection
       input('file').disabled = true
       call.attach(connection)
+      if(cloudActive){control.onmessage=(e)=>receive(e.data);return}
       control.onmessage = (e) => receive(e.data)
       send({ type: 'hello', name })
       if (host) send({ type: 'target', seconds: +input('buffer').value })
@@ -398,12 +419,19 @@ input('file').onchange = async () => {
     )
   if (source) URL.revokeObjectURL(movie.src)
   source = f
+  el('cloudUpload').hidden = !cloudAvailable || !host
   movie.dataset.local = 'true'
   movie.src = URL.createObjectURL(f)
   movie.load()
   el('ready').textContent = 'Checking movie…'
   movie.onloadeddata = () => (el('ready').textContent = 'Movie ready')
 }
+el('cloudUpload').onclick = async () => {
+  if(!source||!host||!cloudAvailable||cloudUpload)return
+  const controller=new AbortController();cloudUpload=controller;el('cloudUpload').disabled=true;el('cloudCancel').hidden=false;
+  try{await session.uploadCloud(source,bytes=>{el('ready').textContent='Private upload '+Math.floor(bytes/source!.size*100)+'%'},controller.signal)}catch(e){notice(controller.signal.aborted?'Upload paused. Choose the same file and retry.':(e as Error).message)}finally{cloudUpload=undefined;el('cloudUpload').disabled=false;el('cloudCancel').hidden=true;}
+}
+el('cloudCancel').onclick = () => cloudUpload?.abort()
 el('joinToggle').onclick = () => {
   const entry = el('joinEntry')
   entry.hidden = !entry.hidden
@@ -560,7 +588,7 @@ const clock = (t: number) =>
 setInterval(() => {
   if (el('room').hidden) return
   for (const key of ['play', 'back', 'forward', 'seek']) {
-    el(key).disabled = !dc || !movie.readyState || (!host && solo)
+    el(key).disabled = !hasControl() || !movie.readyState || (!host && solo)
   }
   const duration = Number.isFinite(movie.duration) ? movie.duration : 0
   seek.max = String(duration)
@@ -570,7 +598,7 @@ setInterval(() => {
     el('play').setAttribute('aria-pressed', String(playing))
     el('play').textContent = el('play').ariaLabel = playing ? 'Pause' : 'Play'
   }
-  if (dc) {
+  if (hasControl()) {
     if (host && movie.readyState >= 3 && blocked) availability(true)
     if (
       host &&
@@ -583,7 +611,7 @@ setInterval(() => {
     )
       void reconcile()
     else state()
-    if (!host) availability(buffered && movie.readyState >= 2)
+    if (!host) availability((cloudActive || buffered) && movie.readyState >= 2)
   }
 }, 500)
 let frames = 0,
@@ -591,7 +619,7 @@ let frames = 0,
   prev = performance.now()
 setInterval(async () => {
   if (el('room').hidden) return
-  if (dc) {
+  if (hasControl()) {
     lastPing = Date.now()
     send({ type: 'ping', sent: lastPing })
   }
@@ -612,6 +640,7 @@ setInterval(async () => {
     : 'Guest only'
   metrics['Source FPS'] = 'Unavailable'
   metrics['Camera capture'] = call.cameraInfo()
+  if(cloudActive)metrics.Quality='Private cloud · original bytes'
   if (!metrics.Quality && source) metrics.Quality = 'Local original'
   if (source && movie.duration)
     metrics['Mean file bitrate'] =
