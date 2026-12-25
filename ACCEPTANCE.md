@@ -29,3 +29,10 @@ Local release candidate · **Not production-ready**. VERIFIED applies only to th
 | WebKit → WebKit | FAILED | VERIFIED |
 
 Desktop Linux engines only. The mixed-engine test intercepts the share sheet and verifies play, pause, forward seek and landscape theater. It does not force a relay or verify mixed-engine calls. One direct WebKit host failed before pairing. All four actual Android/iPhone pairings remain UNTESTED.
+
+
+## Cloudflare migration checkpoint (2026-12-25)
+
+- The existing Cloudflare Worker at [MoonTogether](https://moontogether.akshaynagar.workers.dev/) was verified to publish the landing page from GitHub main. Before this migration, production room creation remained stuck on “Reconnecting to room…” because there was no signaling Worker.
+- This review change ports the existing signaling protocol to a SQLite-backed Durable Object, adds the hashed room route and security headers, and retains the Node server for local testing. Local workerd and Node signaling regressions passed. Full browser and production testing, remote mobile pairings, relay-only connectivity and long-form viewing remain pending.
+- No paid provider, relay, purchased domain, or infrastructure upgrade has been enabled by this change. Free-plan limits and connections over restrictive networks still apply.

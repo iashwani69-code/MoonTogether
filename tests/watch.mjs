@@ -109,6 +109,13 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
       }
     })
   await h.goto(url)
+  // Keep decorative animation off for reduced-motion users and out of the movie room.
+  assert.equal(await h.locator('.meteor').count(), 3)
+  assert.ok(await h.locator('.water-ripple').count() > 5)
+  assert.equal(await h.locator('.meteor').first().evaluate(el => getComputedStyle(el).animationName), 'star-fall')
+  await h.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await h.locator('.meteor').first().evaluate(el => getComputedStyle(el).animationName), 'none')
+  await h.emulateMedia({ reducedMotion: 'no-preference' })
   await h.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   if (!process.env.SOURCE && !sparse)
     await h.screenshot({ path: 'docs/home.png' })
@@ -117,6 +124,8 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
     await p.click('#create')
   }
   await enter(h, 'Luna')
+  assert.equal(await h.locator('#room #play').evaluate(el => getComputedStyle(el).animationName), 'none')
+  assert.equal(await h.locator('#home').evaluate(el => getComputedStyle(el).display), 'none')
   await h.setInputFiles('#file', file)
   await h.waitForFunction(() => movie.readyState >= 2)
   await h.click('#share')

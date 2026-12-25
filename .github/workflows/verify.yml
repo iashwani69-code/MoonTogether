@@ -20,13 +20,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npx playwright install --with-deps chromium --only-shell
       - run: npm run build && npm test
+      - run: npm run test:cloudflare
+      - run: npm run test:cloudflare-assets
       - run: docker run --rm -v "$PWD:/src:ro" zricethezav/gitleaks:v8.24.3 git /src --redact
-  deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_DEPLOY == 'true'
-    needs: test
-    environment: production
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          DEPLOY_HOOK: ${{ secrets.DEPLOY_HOOK }}
-        run: curl --fail --silent --show-error -X POST "$DEPLOY_HOOK" -o /dev/null
+# Cloudflare Workers Builds handles deployment; no external deploy hook.

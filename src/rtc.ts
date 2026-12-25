@@ -30,9 +30,14 @@ export async function inviteToken(hostSecret: string) {
 export function connect(opts: Options) {
   const { host, token, pin, status } = opts
   const resume = createToken()
-  const url =
-    import.meta.env.VITE_SIGNAL_URL ||
+  const baseUrl = import.meta.env.VITE_SIGNAL_URL ||
     new URL('/signal', location.href).href.replace(/^http/, 'ws')
+  // Route to one Durable Object without sending the guest or host token in the URL.
+  const routeUrl = (async () => {
+    const url = new URL(baseUrl)
+    url.searchParams.set('room', await inviteToken(host ? await inviteToken(token) : token))
+    return url.href
+  })()
   let socket: WebSocket
   let peer: RTCPeerConnection | undefined
   let generation = 0
@@ -44,7 +49,7 @@ export function connect(opts: Options) {
   let pending: RTCIceCandidateInit[] = []
 
   function send(data: object) {
-    if (socket.readyState === WebSocket.OPEN)
+    if (socket?.readyState === WebSocket.OPEN)
       socket.send(JSON.stringify({ ...data, generation }))
   }
 
@@ -176,9 +181,11 @@ export function connect(opts: Options) {
     }
   }
 
-  function open() {
+  async function open() {
     if (stopped) return
     status('Connecting to room…')
+    const url = await routeUrl
+    if (stopped) return
     const ws = new WebSocket(url)
     socket = ws
     let queue = Promise.resolve()
@@ -216,7 +223,7 @@ export function connect(opts: Options) {
       stopped = true
       window.clearTimeout(retryTimer)
       send({ type: 'leave' })
-      socket.close()
+      socket?.close()
       reset()
     },
     lock(value: boolean) {

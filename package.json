@@ -6,7 +6,9 @@
   "scripts": {
     "test": "node --test tests/*.mjs",
     "build": "tsc && vite build --base=./",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "test:cloudflare": "MOON_CLOUDFLARE_TEST=1 node --test tests/signaling.mjs",
+    "test:cloudflare-assets": "MOON_CLOUDFLARE_TEST=1 MOON_WRANGLER_TEST=1 node --test tests/signaling.mjs"
   },
   "repository": {
     "type": "git",
@@ -26,8 +28,10 @@
   },
   "devDependencies": {
     "@types/ws": "^8.18.2",
+    "miniflare": "5.20261217.1",
     "playwright": "^1.66.1",
     "typescript": "^7.1.2",
-    "vite": "^8.4.6"
+    "vite": "^8.4.6",
+    "wrangler": "4.177.0"
   }
 }
