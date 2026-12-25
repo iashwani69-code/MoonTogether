@@ -355,7 +355,7 @@ export function calls(
       // keeps the high-resolution preview and sensor running under load.
       const low = limited() || performance.now() < reducedUntil
       const camera = tx.track
-      const display = screenCapture?.getVideoTracks().includes(camera)
+      const display = (screenCapture?.getVideoTracks() as MediaStreamTrack[] | undefined)?.includes(camera)
       if (!display && low !== (constrained === camera)) {
         constrained = low ? camera : undefined
         void camera.applyConstraints(capture(low)).catch(() => {})
