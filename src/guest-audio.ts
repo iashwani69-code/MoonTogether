@@ -5,6 +5,7 @@ import type { Input as MediaInput, InputAudioTrack } from 'mediabunny'
 
 const MAX_READ = 2 * 1024 ** 2
 const CACHE = 2 * 1024 ** 2
+const MAX_SCAN_BYTES = 16 * 1024 ** 2
 const MAX_PCM_BYTES = 2 * 1024 ** 2
 const LOOKAHEAD = .35
 const WAIT_MS = 12000
@@ -142,6 +143,8 @@ export function bindGuestAudio(video: HTMLVideoElement, isGuest: () => boolean) 
     operation = controller; source = url
     controller.signal.addEventListener('abort',()=>{if(operation===controller)fail(controller.signal.reason||Error('Audio range failed.'))},{once:true})
     message('Finding alternate movie audio…');update()
+    let scanning = true, scanBytes = 0
+    const scanDeadline = window.setTimeout(()=>controller.abort(Error('Audio metadata scan took too long.')),WAIT_MS)
     try {
       const {Input,ALL_FORMATS,CustomSource} = await import('mediabunny')
       ensureCurrent(controller)
@@ -153,6 +156,7 @@ export function bindGuestAudio(video: HTMLVideoElement, isGuest: () => boolean) 
         read:async(start,end)=>{
           ensureCurrent(controller)
           if (end-start>MAX_READ || inFlight>=2) throw Error('Audio range exceeded the safe read limit.')
+          if(scanning){scanBytes+=end-start;if(scanBytes>MAX_SCAN_BYTES)throw Error('Audio metadata scan exceeded the safe byte limit.')}
           inFlight++
           try{return await readRange(url,controller,'GET',start,end) as Uint8Array}
           finally{inFlight--}
@@ -173,9 +177,11 @@ export function bindGuestAudio(video: HTMLVideoElement, isGuest: () => boolean) 
       const first=tracks.findIndex(t=>t.supported)
       if (first<0) throw Error('No decodable AAC mono, stereo or 5.1 track. AC3/EAC3, DTS and 7.1 are not supported here.')
       select.value=String(first)
+      scanning=false
       message('Choose a language, then use alternate audio. Video stays unchanged.')
       update()
     } catch(e) { if(operation===controller)fail(e) }
+    finally { clearTimeout(scanDeadline) }
   }
   select.onchange=update
   function volume() {
