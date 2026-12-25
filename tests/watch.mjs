@@ -178,6 +178,10 @@ test('two viewers connect, stream, call, chat and share controls', async (t) => 
   await enter(h, 'Luna')
   assert.equal(await h.locator('#room #play').evaluate(el => getComputedStyle(el).animationName), 'none')
   assert.equal(await h.locator('#home').evaluate(el => getComputedStyle(el).display), 'none')
+  // A media-only accept filter can force Android's Photos picker; allow device files.
+  assert.equal(await h.getAttribute('#file', 'accept'), null)
+  await h.setInputFiles('#file', {name:'not-a-movie.txt', mimeType:'text/plain', buffer:Buffer.from('not video')})
+  await h.waitForFunction(() => document.querySelector('#notice').textContent.includes('Select an MP4'))
   await h.setInputFiles('#file', file)
   await h.waitForFunction(() => movie.readyState >= 2)
   await h.click('#share')
