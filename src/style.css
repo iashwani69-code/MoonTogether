@@ -1038,3 +1038,52 @@ details input {
   text-align: right;
   padding: 4px 0 max(0px, env(safe-area-inset-bottom));
 }
+
+/* User-requested visible, continuous landing-only atmospheric movement. */
+.art .cloud-drift {
+  animation: cloud-drift 28s linear infinite;
+  opacity: .92;
+}
+.art .cloud-1 { animation-duration: 29s; animation-delay: -13s; }
+.art .cloud-2 { animation-duration: 34s; animation-delay: -5s; }
+.art .cloud-3 { animation-duration: 31s; animation-delay: -24s; }
+.art .cloud-4 { animation-duration: 26s; animation-delay: -16s; }
+.art .cloud-5 { animation-duration: 36s; animation-delay: -28s; }
+@keyframes cloud-drift {
+  0% { transform: translateX(900px); opacity: 0; }
+  7% { opacity: .92; }
+  92% { opacity: .92; }
+  100% { transform: translateX(-1450px); opacity: 0; }
+}
+.art .meteor { animation: star-fall-visible 8.5s linear infinite; }
+.art .meteor:nth-of-type(3n) { animation-duration: 11s; animation-delay: -4s; }
+.art .meteor:nth-of-type(3n + 1) { animation-duration: 13s; animation-delay: -8s; }
+@keyframes star-fall-visible {
+  0%, 6% { opacity: 0; transform: translate(80px, -38px); }
+  9%, 19% { opacity: 1; }
+  36% { opacity: 0; transform: translate(-250px, 120px); }
+  100% { opacity: 0; transform: translate(-250px, 120px); }
+}
+.art .water-ripple { animation: lake-current 3.8s ease-in-out infinite alternate; }
+.art .water-ripple-b { animation-duration: 5.2s; animation-delay: -2.1s; }
+.art .water-ripple-c { animation-duration: 4.6s; animation-delay: -3.1s; }
+@keyframes lake-current {
+  from { transform: translateX(-25px) scaleX(.78); }
+  to { transform: translateX(25px) scaleX(1.21); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .art .cloud-drift { opacity: .92; }
+  .art .meteor { opacity: .65; }
+}
+
+/* Separate guest entry and a host-only, non-modal invitation panel. */
+.join-option { width:100%; min-height:44px; margin: 4px 0 12px; background:#ffffff0d; color:#ffb8d2; }
+.join-entry { display:grid; gap:8px; padding:14px; border:1px solid #ffffff26; border-radius:14px; margin-bottom:12px; background:#1d1630; }
+.join-entry input, .invite-panel input { width:100%; min-width:0; padding:10px; background:#0e0a1e; border:1px solid #ffffff35; border-radius:8px; }
+.join-entry p, .invite-panel p { font-size:12px; color:#ffc0d7; }
+.invite-panel { position:fixed; top:max(66px,env(safe-area-inset-top)); right:12px; z-index:70; width:min(360px,calc(100vw - 24px)); padding:14px; background:#21192f; border:1px solid #ffffff45; border-radius:14px; display:grid; gap:10px; box-shadow:0 8px 24px #0006; }
+.invite-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.invite-heading strong { font-size:16px; }
+.invite-panel label { font-size:12px; font-weight:400; }
+
+.invite-panel #inviteRoomId { font-family: monospace; font-size:12px; }

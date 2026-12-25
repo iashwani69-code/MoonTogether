@@ -167,7 +167,7 @@ export class Room extends DurableObject {
       if (!a.role) {
         if (a.joinBy <= Date.now() || m.type !== 'join' || !token(m.token) || !token(m.resume) ||
             typeof m.host !== 'boolean' || typeof m.pin !== 'string' ||
-            (m.pin && !/^\d{4,8}$/.test(m.pin)) || !equal(routeOf(m.token, m.host), a.route)) return close(ws, 4003, denyText)
+            (m.pin && (m.pin.length < 4 || m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin))) || !equal(routeOf(m.token, m.host), a.route)) return close(ws, 4003, denyText)
         const key = m.host ? digest(m.token) : m.token
         const pin = digest(key + m.pin), resume = digest(m.resume)
         if (!this.room) {
