@@ -14,10 +14,10 @@
 ## Watch together
 
 1. Enter a nickname, choose a custom 4–64 character room password (or leave it blank to generate a secure one automatically), and create a room.
-2. Choose a local movie. Start with H.264 and AAC in an MP4. Both browsers need to decode the source.
+2. Choose a local movie before inviting if you want byte-for-byte file playback. Start with H.264 and AAC in an MP4. Both browsers need to decode the source. For a screen-only room, skip this step and invite directly.
 3. Use **Invite** to share the private link. Send the room password separately. Your guest opens the link and enters a nickname and PIN. Lock the room after they join.
 4. Wait for buffering, then press **Play**. Either person can pause, seek or skip ten seconds. The host can restrict controls in **Viewing settings**.
-5. Enable camera or mic as needed. Share a small image or GIF with **+**, reply with ↩ or react with a heart. Use theater mode to retain overlays. Closing the host tab ends the session.
+5. Enable camera or mic as needed. On a connected room, a supported desktop browser can choose **Share screen**, select the intended tab, window or display in the native browser picker, and stop with **Stop sharing**. The partner sees the shared display in the watch stage. Capture replaces your camera and mic; audio is included only if the browser grants it. It stops on leaving or losing the connection. Screen capture is compressed live video, not lossless file playback, and is not universally available on phones. Share a small image or GIF with **+**, reply with ↩ or react with a heart. Use theater mode to retain overlays. Closing the host tab ends the session.
 
 The recipient can capture or save received bytes. Share only with someone you trust. Never post room links publicly.
 

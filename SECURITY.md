@@ -8,4 +8,6 @@ Use HTTPS and WSS with a trusted signaling operator. WebRTC encrypts the connect
 
 New invitations expire after six hours. A room lasts at most 24 hours. Slots are reserved for about 90 seconds after network loss. A page reload loses the resume key. A host leave closes the room. A guest departure or expired guest reservation locks the room and stops capture on the connected host. The host must unlock for a new guest. PIN attempts, signals, payloads, rooms and connections are limited. Deploy edge rate limiting as well, especially behind shared proxies. Disable request-body logging.
 
+Display capture requires an explicit button click, a connected private room and the browser’s permission/source picker. It is allowed only on the same origin, never embedded frames. The app does not start capture automatically, mixes in no microphone audio and stops the capture on browser stop, explicit stop, leaving or a detected peer disconnect. No browser screen recordings are stored by the service. Participants can still retain received media and should share only intended content.
+
 Before production, audit relay abuse and image decoding resource limits, validate the deployment's origin and transport settings, and repeat cross-platform privacy and disconnect tests.
