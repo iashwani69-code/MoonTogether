@@ -18,10 +18,11 @@ const probe=(path,args)=>JSON.parse(execFileSync('ffprobe',['-v','error',...args
 const videoHashes=path=>probe(path,['-select_streams','v:0','-show_packets','-show_data_hash','sha256','-show_entries','packet=data_hash']).packets.map(p=>p.data_hash)
 
 const webkitGuest=process.env.MOON_WEBKIT_GUEST==='1'
-test('Guest alternate AAC UI recovers original MKV center speech and sound, no movie preparation',{timeout:150000},async t=>{
+test('Guest alternate AAC UI recovers original '+(webkitGuest?'virtual iPhone MP4':'Chromium MKV')+' center speech and sound, no movie preparation',{timeout:150000},async t=>{
   const dir=mkdtempSync(join(tmpdir(),'moon-compat-cloud-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
-  const source=join(dir,'dual.mkv'),speech=join(dir,'spoken.wav')
+  const extension=webkitGuest?'mp4':'mkv'
+  const source=join(dir,'dual.'+extension),speech=join(dir,'spoken.wav')
   ff(['-f','lavfi','-i','flite=text=This is a synthetic center dialogue test:voice=slt','-ar','48000','-ac','1',speech])
   ff(['-f','lavfi','-i','testsrc2=size=1280x720:rate=24',
     '-f','lavfi','-i','sine=frequency=330:sample_rate=48000',
@@ -29,7 +30,7 @@ test('Guest alternate AAC UI recovers original MKV center speech and sound, no m
     '-stream_loop','-1','-i',speech,'-filter_complex','[3:a]pan=5.1|FC=0.3*c0[spoken];[2:a][spoken]amix=inputs=2:duration=first:normalize=0[dialogue]',
     '-t','30','-map','0:v:0','-map','1:a:0','-map','[dialogue]',
     '-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-g','24',
-    '-c:a','aac','-b:a','192k','-metadata:s:a:0','language=eng','-metadata:s:a:1','language=hin',source])
+    '-c:a','aac','-b:a','192k','-metadata:s:a:0','language=eng','-metadata:s:a:1','language=hin',...(webkitGuest?['-movflags','+faststart']:[]),source])
 
   // All Tigris requests are fulfilled by this process. The real Worker,
   // quota/room signing, frontend, service worker and player still run.
@@ -115,7 +116,7 @@ test('Guest alternate AAC UI recovers original MKV center speech and sound, no m
   await g.fill('#joinLink',room);await g.fill('#joinPin',pin);await g.click('#joinEntry button[type=submit]')
   await g.waitForFunction(()=>history.state?.moonRoom)
 
-  await h.setInputFiles('#file',{name:'dual.mkv',mimeType:'video/x-matroska',buffer:readFileSync(source)})
+  await h.setInputFiles('#file',{name:'dual.'+extension,mimeType:webkitGuest?'video/mp4':'video/x-matroska',buffer:readFileSync(source)})
   await h.waitForFunction(()=>!document.querySelector('#cloudUpload').disabled)
   await h.fill('#cloudAccessCode',code)
   await h.click('#cloudUpload')
