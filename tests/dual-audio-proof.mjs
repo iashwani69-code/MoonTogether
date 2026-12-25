@@ -97,7 +97,8 @@ function client() {
       audioBuffer = ms.addSourceBuffer('audio/mp4; codecs="mp4a.40.2"')
       await load(videoBuffer, 'video')
       await load(audioBuffer, selector.value)
-      ms.duration = 12
+      // AAC priming can extend the final coded frame past the nominal video duration.
+      // Preserve the demuxer's real buffered duration rather than shrinking it.
       setStatus('ready')
       button.disabled = selector.disabled = false
     } catch (e) { setStatus('error:' + e.message) }
@@ -124,7 +125,7 @@ function client() {
       // Keep the existing video buffer, video URL, timeline, rate, and pause
       // state. Remove ONLY the selected viewer's buffered audio.
       const done = wait(audioBuffer, 'updateend')
-      audioBuffer.remove(0, ms.duration)
+      audioBuffer.remove(0, audioBuffer.buffered.end(audioBuffer.buffered.length - 1))
       await done
       await load(audioBuffer, selector.value)
       setStatus('switched:' + selector.value)
