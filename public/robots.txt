@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /signal
+Disallow: /cloud
+Disallow: /moon-stream/
+Sitemap: https://moontogether.pages.dev/sitemap.xml
