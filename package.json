@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test tests/*.mjs",
+    "test": "node --test --test-concurrency=2 tests/*.mjs",
     "build": "tsc && vite build --base=./ && node scripts/copy-compat-assets.mjs",
     "start": "node server.mjs",
     "test:cloudflare": "MOON_CLOUDFLARE_TEST=1 node --test tests/signaling.mjs",

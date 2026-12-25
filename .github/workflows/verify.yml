@@ -21,7 +21,7 @@ jobs:
       - run: npx playwright install --with-deps chromium --only-shell
       - run: npx playwright install --with-deps webkit
       - run: npm run build && npm test
-      - run: MOON_WEBKIT_GUEST=1 node --test tests/stereo-compat-cloud.mjs
+      - run: MOON_WEBKIT_GUEST=1 node --test tests/stereo-compat-cloud.mjs tests/guest-range-dialogue.mjs
         if: always() && !cancelled()
       - run: npm run test:cloudflare
       - run: npm run test:cloudflare-assets
