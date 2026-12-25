@@ -127,6 +127,11 @@ function endRoom(room) {
 const digest = (value) => createHash('sha256').update(value).digest()
 const token = (value) =>
   typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+const roomToken = (value, host) => typeof value === 'string' && (token(value) || (host ? /^v2-[a-f0-9]{64}$/ : /^v2-[a-f0-9]{20}$/).test(value))
+const guestKey = (value) => {
+  const hashed = digest(value).toString('hex')
+  return value.startsWith('v2-') ? 'v2-' + hashed.slice(0,20) : hashed
+}
 // Only the reserved guest can resume automatically. Once the reservation
 // is released, require the host to unlock before admitting another guest.
 function releaseGuest(room) {
@@ -175,14 +180,14 @@ wss.on('connection', (ws) => {
     if (!room) {
       if (
         m.type !== 'join' ||
-        !token(m.token) ||
+        !roomToken(m.token, m.host) ||
         !token(m.resume) ||
         typeof m.host !== 'boolean' ||
         typeof m.pin !== 'string' ||
         (m.pin.length < 4 || m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin))
       )
         return deny()
-      const key = m.host ? digest(m.token).toString('hex') : m.token
+      const key = m.host ? guestKey(m.token) : m.token
       const now = Date.now()
       const pin = digest(key + m.pin)
       let target = rooms.get(key)
