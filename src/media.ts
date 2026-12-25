@@ -344,6 +344,8 @@ export async function setupMedia(
       cleanup()
       throw Error('Choose an MP4, MOV, WebM or MKV file up to 10 GiB.')
     }
+    // A returning host can pick the movie after the guest already sent hello.
+    send({ size, type })
     dc.bufferedAmountLowThreshold = 128 * 1024
     dc.onbufferedamountlow = pump
     if (video.dataset.local !== 'true') {

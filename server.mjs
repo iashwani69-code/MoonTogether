@@ -18,7 +18,7 @@ const {
   STUN_URL = 'stun:stun.l.google.com:19302',
 } = process.env
 const HOUR = 3600000
-const RESERVE = 90000
+const RESERVE = 15 * 60 * 1000
 const root = resolve('dist')
 const mime = {
   '.html': 'text/html; charset=utf-8',
@@ -178,36 +178,30 @@ wss.on('connection', (ws) => {
     }
     if (!m || typeof m.type !== 'string') return deny()
     if (!room) {
-      if (
-        m.type !== 'join' ||
-        !roomToken(m.token, m.host) ||
-        !token(m.resume) ||
-        typeof m.host !== 'boolean' ||
-        typeof m.pin !== 'string' ||
-        (m.pin.length < 4 || m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin))
-      )
-        return deny()
-      const key = m.host ? guestKey(m.token) : m.token
+      const recovering = m.type === 'resume'
+      if ((!recovering && m.type !== 'join') || typeof m.host !== 'boolean' ||
+          !roomToken(m.token, !recovering && m.host) || !token(m.resume)) return deny()
+      const key = !recovering && m.host ? guestKey(m.token) : m.token
       const now = Date.now()
-      const pin = digest(key + m.pin)
       let target = rooms.get(key)
-      if (!target) {
-        if (!m.host || rooms.size >= 1000) return deny()
-        target = {
-          key,
-          pin,
-          created: now,
-          locked: false,
-          failures: new Map(),
-          generation: 0,
-        }
-        rooms.set(key, target)
+      if (target && (target.host.expires <= now || now - target.created >= 24 * HOUR)) {
+        endRoom(target)
+        return deny()
       }
+      if (target?.guest?.expires <= now) releaseGuest(target)
       role = m.host ? 'host' : 'guest'
       other = m.host ? 'guest' : 'host'
-      const slot = target[role]
+      const slot = target?.[role]
       const resume = digest(m.resume)
-      if (slot && !timingSafeEqual(slot.resume, resume)) return deny()
+      if ((recovering && !slot) || (slot && !timingSafeEqual(slot.resume, resume))) return deny()
+      if (!recovering && (typeof m.pin !== 'string' || m.pin.length < 4 ||
+          m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin))) return deny()
+      const pin = recovering ? undefined : digest(key + m.pin)
+      if (!target) {
+        if (!m.host || recovering || rooms.size >= 1000) return deny()
+        target = { key, pin, created: now, locked: false, failures: new Map(), generation: 0 }
+        rooms.set(key, target)
+      }
       if (
         !m.host &&
         !slot &&
@@ -216,16 +210,17 @@ wss.on('connection', (ws) => {
           !allow(target.failures, 'pin', 5))
       )
         return deny()
-      if (!timingSafeEqual(target.pin, pin)) return deny()
+      if (!recovering && !timingSafeEqual(target.pin, pin)) return deny()
       clearTimeout(timeout)
       room = target
       room[role] = { ws, resume, iceServers: slot?.iceServers }
       slot?.ws?.close(4001, 'Session replaced')
-      send(ws, { type: 'joined', locked: room.locked })
+      send(ws, { type: 'joined', locked: room.locked, canResume: true })
       start(room)
       return
     }
     if (room[role]?.ws !== ws || !rooms.has(room.key)) return
+    if (m.type === 'probe') return send(ws, { type: 'alive' })
     if (m.type === 'leave') {
       if (role === 'host') endRoom(room)
       else {
