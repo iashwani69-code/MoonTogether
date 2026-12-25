@@ -39,3 +39,42 @@ test('Cloud range stream accepts transferred ArrayBuffer and typed-array chunks'
     assert.deepEqual([...new Uint8Array(await response.arrayBuffer())],[22,33,44])
   }
 })
+
+test('Cloud data reads outlast a pending upload and carry the inclusive end', async () => {
+  const requests = [], deadlines = []
+  const client = {
+    postMessage(_request, [port]) {
+      port.onmessage = ({ data }) => {
+        requests.push(data)
+        const { offset, end } = data
+        const stop = Math.min(offset < 8 ? 8 : 16, end + 1)
+        const bytes = Uint8Array.from({ length: stop - offset }, (_, i) => i + offset)
+        port.postMessage(bytes, [bytes.buffer])
+      }
+      port.postMessage({ size: 16, type: 'video/mp4', boundedReads: true })
+    },
+  }
+  const stream = runInNewContext(readFileSync('public/sw.js', 'utf8') + ';stream', {
+    self: { addEventListener() {}, clients: { get: async () => client } },
+    MessageChannel, ReadableStream, Response, clearTimeout, Uint8Array,
+    setTimeout(fn, ms) {
+      deadlines.push(ms)
+      return setTimeout(fn, ms)
+    },
+  })
+  async function read(range) {
+    const request = new Request('https://example.test/moon-stream/test', {
+      headers: { Range: range },
+    })
+    const response = await stream({ clientId: 'cloud-guest', request }, 'b'.repeat(32))
+    assert.equal(response.status, 206)
+    return [...new Uint8Array(await response.arrayBuffer())]
+  }
+  assert.deepEqual(await read('bytes=0-1'), [0, 1])
+  assert.deepEqual(await read('bytes=6-9'), [6, 7, 8, 9])
+  assert.deepEqual(requests, [
+    { offset: 0, end: 1 }, { offset: 6, end: 9 }, { offset: 8, end: 9 },
+  ])
+  assert.equal(deadlines[0], 45000)
+  for (const i of [1, 3, 4]) assert.ok(deadlines[i] > 120000)
+})
