@@ -48,6 +48,12 @@ test('Guest alternate AAC over ordinary direct WebRTC serves original movie and 
   await g.fill('#joinLink',room);await g.fill('#joinPin','Direct-guest-proof');await g.click('#joinEntry button[type=submit]')
   await g.waitForFunction(()=>document.querySelector('#movie').src.includes('/moon-stream/')&&document.querySelector('#movie').readyState>=2&&!document.querySelector('#movie').error)
   const bytes=readFileSync(source)
+  // Establish microphone call before alternate audio is enabled. Two virtual
+  // pages share one desktop browser; focusing host during active guest playback
+  // can trigger the real background safety fallback; physical phones are separate.
+  await h.click('#mic')
+  await g.waitForFunction(()=>document.querySelector('#remote').srcObject?.getAudioTracks().some(t=>t.readyState==='live'&&!t.muted))
+  await g.getByText('Viewing settings',{exact:true}).click()
   await g.evaluate(()=>{
     const video=document.querySelector('#movie'), src=video.src
     const orig=window.fetch.bind(window), OriginalContext=window.AudioContext
@@ -74,7 +80,7 @@ test('Guest alternate AAC over ordinary direct WebRTC serves original movie and 
       }
     }
     window.guestAudioProof=()=>({stats,src:video.src,muted:video.muted,paused:video.paused,
-      gain:activeGain?.gain.value,currentTime:video.currentTime,spectra:analyzers.map(a=>{
+      gain:activeGain?.gain.value,contextState:activeGain?.context.state,currentTime:video.currentTime,spectra:analyzers.map(a=>{
         const bins=new Uint8Array(a.frequencyBinCount);a.getByteFrequencyData(bins)
         const get=f=>{const i=Math.round(f*a.fftSize/a.context.sampleRate);return Math.max(bins[i-1],bins[i],bins[i+1])}
         return {center:get(880),afterSeek:get(1100),left:get(440),right:get(660),wrong:get(330)}
@@ -107,15 +113,11 @@ test('Guest alternate AAC over ordinary direct WebRTC serves original movie and 
   await g.click('#play')
   await Promise.all([h,g].map(page=>page.waitForFunction(()=>document.querySelector('#movie').paused)))
   await g.waitForFunction(()=>!document.querySelector('#movie').muted)
-  await g.getByText('Viewing settings',{exact:true}).click()
-  await h.click('#mic')
-  await g.waitForFunction(()=>document.querySelector('#remote').srcObject?.getAudioTracks().some(t=>t.readyState==='live'&&!t.muted))
   await g.check('#duck')
   await g.locator('#volume').fill('0.4')
-  await g.waitForFunction(()=>document.querySelector('#movie').volume<.45&&Math.abs(window.guestAudioProof().gain-document.querySelector('#movie').volume)<.05)
+  await g.waitForFunction(()=>document.querySelector('#movie').volume<.45&&Math.abs(window.guestAudioProof().gain-document.querySelector('#movie').volume)<.05).catch(async error=>{t.diagnostic('call gain failure state '+JSON.stringify(await g.evaluate(()=>({native:document.querySelector('#movie').volume,hidden:document.hidden,status:document.querySelector('#guestAudioStatus').textContent,proof:window.guestAudioProof()}))));throw error})
   t.diagnostic('Live remote call remains separate; alternate gain matches established movie volume '+await g.locator('#movie').evaluate(v=>v.volume))
   assert.equal(await g.locator('#remote').evaluate(v=>v.muted),false)
-  await h.click('#mic')
   await g.uncheck('#duck')
   await g.locator('#volume').fill('1')
   await g.waitForFunction(()=>window.guestAudioProof().gain>.95)
