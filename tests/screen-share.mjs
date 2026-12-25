@@ -75,6 +75,20 @@ test('desktop screen-only room: consent, capture, audio, stop and disconnect', {
   await host.click('#cam')
   await host.click('#mic')
   await host.waitForFunction(() => local.srcObject.getTracks().length === 2)
+  // Keep a microphone and the other camera active so the floating tile cannot
+  // simply disappear: the remote's stale video frame specifically must hide.
+  await guest.click('#cam')
+  await guest.waitForFunction(() => local.srcObject?.getVideoTracks().length === 1)
+  await host.waitForFunction(() => !remote.hidden && remote.videoWidth > 0)
+  await guest.waitForFunction(() => !remote.hidden && remote.videoWidth > 0)
+  await host.click('#cam')
+  await guest.waitForFunction(() => remote.hidden && !local.hidden &&
+    remote.srcObject?.getAudioTracks().some(t => !t.muted))
+  assert.ok(await guest.locator('#local').isVisible())
+  await host.click('#cam')
+  await guest.waitForFunction(() => !remote.hidden && remote.videoWidth > 0)
+  await guest.click('#cam')
+  await host.waitForFunction(() => remote.hidden && !local.hidden)
   await host.click('#screenShare')
   await host.waitForFunction(() => document.querySelector('#notice').textContent.includes('cancelled'))
   assert.equal(await host.locator('#screenShare').getAttribute('aria-pressed'), 'false')
