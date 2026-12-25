@@ -36,7 +36,7 @@ export async function attachCloudSource(video: HTMLVideoElement, endpoint: strin
     const port=e.ports[0];port.postMessage({size,type})
     port.onmessage=async ({data:offset})=>{
       try{if(!Number.isSafeInteger(offset)||offset<0||offset>=size||abort.signal.aborted)throw Error('Invalid range')
-        const data=await part(Math.floor(offset/CHUNK));const slice=data.slice(offset%CHUNK);port.postMessage(slice,[slice])
+        const data=await part(Math.floor(offset/CHUNK));const slice=data.slice(offset%CHUNK);port.postMessage(new Uint8Array(slice),[slice])
       }catch{port.postMessage(null);port.close()}
     }
   }
