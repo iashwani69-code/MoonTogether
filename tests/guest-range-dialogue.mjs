@@ -190,24 +190,55 @@ test('Guest alternate AAC UI recovers original '+(webkitGuest?'virtual iPhone MP
   // Compare the guest's actual post-gain stereo signal with an independent
   // FFmpeg decode of the original selected center channel (no test speech in L/R).
   assert.ok(speech.rate>0&&speech.left.length>speech.rate*.35,'Captured actual spoken section')
-  const expected=execFileSync('ffmpeg',['-v','error','-i',source,'-map','0:a:1','-af','pan=mono|c0=FC','-t','1.5','-ar',String(speech.rate),'-f','f32le','pipe:1'])
-  const reference=new Float32Array(expected.buffer,expected.byteOffset,expected.byteLength/4)
-  const reduce=arr=>{const stride=Math.max(1,Math.round(speech.rate/6000)),out=[];for(let i=0;i+stride*2<arr.length;i+=stride)out.push(arr[i+stride*2]-2*arr[i+stride]+arr[i]);return out}
-  const target=reduce(reference)
-  function match(actual){
-    const observed=reduce(actual),window=Math.min(1500,Math.floor(observed.length/2));let bestAt=0,bestEnergy=0
-    for(let i=0;i+window<observed.length;i+=100){let energy=0;for(let j=0;j<window;j++)energy+=observed[i+j]**2;if(energy>bestEnergy){bestEnergy=energy;bestAt=i}}
-    assert.ok(bestEnergy>0)
-    let best=0
-    for(let offset=0;offset+window<target.length;offset++){
-      let dot=0,power=0;for(let j=0;j<window;j++){const v=target[offset+j];dot+=observed[bestAt+j]*v;power+=v*v}
-      if(power>0)best=Math.max(best,dot/Math.sqrt(bestEnergy*power))
-    }
-    return best
+  function decodeCenter(channel){
+    const expected=execFileSync('ffmpeg',['-v','error','-i',source,'-map','0:a:1','-af','pan=mono|c0='+channel,'-t','1.5','-ar',String(speech.rate),'-f','f32le','pipe:1'])
+    return new Float32Array(expected.buffer,expected.byteOffset,expected.byteLength/4)
   }
-  const correlation=[match(speech.left),match(speech.right)]
-  t.diagnostic('Speech-only center reference correlation L/R='+correlation.join(', ')+' sampleRate='+speech.rate)
-  assert.ok(correlation.every(n=>n>.5),'Guest both ears preserve actual spoken dialogue: '+correlation.join(','))
+  // Remove L/R effects and avoid aliasing when downsampling. Browser and
+  // FFmpeg sample-rate converters need not have identical phase response;
+  // compare short waveform windows AND a longer syllable-energy envelope.
+  const stride=Math.max(1,Math.round(speech.rate/7000))
+  function reduce(arr){
+    const a=Math.exp(-2*Math.PI*1050/speech.rate),b=Math.exp(-2*Math.PI*2700/speech.rate),out=[]
+    let lo=0,lo2=0,hi=0,hi2=0
+    for(let i=0;i<arr.length;i++){
+      lo=a*lo+(1-a)*arr[i];const z=arr[i]-lo
+      lo2=a*lo2+(1-a)*z;const y=z-lo2
+      hi=b*hi+(1-b)*y;hi2=b*hi2+(1-b)*hi
+      if(i%stride===0)out.push(hi2)
+    }
+    return out
+  }
+  const target=reduce(decodeCenter('FC')),controls=[reduce(decodeCenter('FL')),reduce(decodeCenter('FR'))]
+  function normalized(x,start,y,offset,n,center=false){
+    let dot=0,p=0,q=0,mu=0,mv=0
+    if(center){for(let j=0;j<n;j++){mu+=x[start+j];mv+=y[offset+j]}mu/=n;mv/=n}
+    for(let j=0;j<n;j++){const a=x[start+j]-mu,b=y[offset+j]-mv;dot+=a*b;p+=a*a;q+=b*b}
+    return p>0&&q>0?dot/Math.sqrt(p*q):0
+  }
+  function bestMatch(observed,ref,start,n,center=false){
+    let score=0;for(let o=0;o+n<ref.length;o++)score=Math.max(score,normalized(observed,start,ref,o,n,center))
+    return score
+  }
+  function envelope(samples) {
+    const period=Math.max(1,Math.round(speech.rate/stride*.02)),out=[]
+    for(let i=0;i+period<samples.length;i+=period){let energy=0;for(let j=0;j<period;j++)energy+=samples[i+j]**2;out.push(Math.log(1e-11+energy/period))}
+    return out
+  }
+  function match(actual,i){
+    const observed=reduce(actual),window=Math.min(Math.round(speech.rate/stride*.11),Math.floor(observed.length/3))
+    let bestAt=0,bestEnergy=0
+    for(let k=0;k+window<observed.length;k+=100){let energy=0;for(let j=0;j<window;j++)energy+=observed[k+j]**2;if(energy>bestEnergy){bestEnergy=energy;bestAt=k}}
+    assert.ok(bestEnergy>0)
+    const waveform=bestMatch(observed,target,bestAt,window)
+    const negative=bestMatch(observed,controls[i],bestAt,window)
+    const env=envelope(observed),ref=envelope(target),n=Math.min(env.length,Math.floor(ref.length*.75))
+    const syllables=bestMatch(env,ref,0,n,true)
+    return {waveform,negative,syllables}
+  }
+  const correlation=[match(speech.left,0),match(speech.right,1)]
+  t.diagnostic('Speech-only center reference and no-dialogue effect control L/R='+JSON.stringify(correlation)+' sampleRate='+speech.rate)
+  assert.ok(correlation.every(n=>n.waveform>.4&&n.waveform>n.negative+.15&&n.syllables>.45),'Guest both ears preserve actual spoken dialogue rather than effects: '+JSON.stringify(correlation))
   assert.equal(first.src,originalSource)
   assert.ok(first.stats.total<bytes.length,'first dialogue before full movie read')
   assert.ok(first.stats.max<=2*1024**2)
