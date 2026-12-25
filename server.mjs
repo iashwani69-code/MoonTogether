@@ -18,7 +18,7 @@ const {
   STUN_URL = 'stun:stun.l.google.com:19302',
 } = process.env
 const HOUR = 3600000
-const RESERVE = 90000
+const RESERVE = 15 * 60000
 const root = resolve('dist')
 const mime = {
   '.html': 'text/html; charset=utf-8',
@@ -184,7 +184,7 @@ wss.on('connection', (ws) => {
         !token(m.resume) ||
         typeof m.host !== 'boolean' ||
         typeof m.pin !== 'string' ||
-        (m.pin.length < 4 || m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin))
+        (m.resumeOnly !== true && (m.pin.length < 4 || m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin)))
       )
         return deny()
       const key = m.host ? guestKey(m.token) : m.token
@@ -192,7 +192,7 @@ wss.on('connection', (ws) => {
       const pin = digest(key + m.pin)
       let target = rooms.get(key)
       if (!target) {
-        if (!m.host || rooms.size >= 1000) return deny()
+        if (!m.host || m.resumeOnly === true || rooms.size >= 1000) return deny()
         target = {
           key,
           pin,
@@ -207,7 +207,7 @@ wss.on('connection', (ws) => {
       other = m.host ? 'guest' : 'host'
       const slot = target[role]
       const resume = digest(m.resume)
-      if (slot && !timingSafeEqual(slot.resume, resume)) return deny()
+      if ((m.resumeOnly === true && !slot) || (slot && !timingSafeEqual(slot.resume, resume))) return deny()
       if (
         !m.host &&
         !slot &&
@@ -216,7 +216,7 @@ wss.on('connection', (ws) => {
           !allow(target.failures, 'pin', 5))
       )
         return deny()
-      if (!timingSafeEqual(target.pin, pin)) return deny()
+      if (m.resumeOnly !== true && !timingSafeEqual(target.pin, pin)) return deny()
       clearTimeout(timeout)
       room = target
       room[role] = { ws, resume, iceServers: slot?.iceServers }

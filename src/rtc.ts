@@ -2,6 +2,10 @@ type Options = {
   token: string
   host: boolean
   pin: string
+  resume?: string
+  resumeOnly?: boolean
+  joined?: (resume:string) => void
+  fatal?: () => void
   status: (message: string) => void
   ready: (
     control: RTCDataChannel,
@@ -39,7 +43,7 @@ export async function inviteToken(hostSecret: string) {
 
 export function connect(opts: Options) {
   const { host, token, pin, status } = opts
-  const resume = createToken()
+  const resume = opts.resume ?? createToken()
   const baseUrl = import.meta.env.VITE_SIGNAL_URL ||
     new URL('/signal', location.href).href.replace(/^http/, 'ws')
   // Route to one Durable Object without sending the guest or host token in the URL.
@@ -163,6 +167,7 @@ export function connect(opts: Options) {
   async function receive(m: Signal) {
     if (m.type === 'joined') {
       retries = 0
+      opts.joined?.(resume)
       opts.cloudAvailable?.(m.cloud === true,m.cloudRestricted===true)
       if (host && m.locked && locked !== true) {
         locked = true
@@ -227,7 +232,7 @@ export function connect(opts: Options) {
     const ws = new WebSocket(url)
     socket = ws
     let queue = Promise.resolve()
-    ws.onopen = () => send({ type: 'join', token, host, pin, resume })
+    ws.onopen = () => send({ type: 'join', token, host, pin, resume, ...(opts.resumeOnly?{resumeOnly:true}:{}) })
     ws.onmessage = (e) => {
       queue = queue
         .then(async () => {
@@ -244,6 +249,7 @@ export function connect(opts: Options) {
       reset()
       if (e.code >= 4000) {
         stopped = true
+        opts.fatal?.()
         opts.ended(false)
         status(e.reason || 'Room unavailable')
         return
@@ -268,9 +274,18 @@ export function connect(opts: Options) {
         return fetch(url,{...init,signal,headers:{...init.headers,Authorization:'Bearer '+resume}})
       }
       const fingerprint = hex(new Uint8Array(await crypto.subtle.digest('SHA-256',await new Blob([String(file.size),file.slice(0,65536),file.slice(Math.max(0,file.size-65536))]).arrayBuffer())))
-      let res=await request('init',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({size:file.size,type:file.type||'video/mp4',fingerprint,accessCode})})
+      const ext=file.name.split('.').pop()?.toLowerCase()
+      const knownTypes:Record<string,string>={mp4:'video/mp4',m4v:'video/mp4',mov:'video/quicktime',webm:'video/webm',mkv:'video/x-matroska'}
+      const type=knownTypes[ext||'']||file.type||'video/mp4'
+      let res=await request('init',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({size:file.size,type,fingerprint,accessCode})})
       if(res.status===409)res=await request('status')
-      if(!res.ok)throw Error('Cloud capacity unavailable or another file is active')
+      if(!res.ok) {
+        if(res.status===403)throw Error('Cloud upload denied. Check your access code and room connection.')
+        if(res.status===429)throw Error('Free cloud capacity is full. Try again when a room closes.')
+        if(res.status===503)throw Error('Cloud upload is unavailable at the moment.')
+        if(res.status===400)throw Error('Choose a supported video file up to 4 GiB.')
+        throw Error('Cloud capacity unavailable or another file is active')
+      }
       let {next,chunk,complete,fingerprint:storedFingerprint,direct}=await res.json()
       if(storedFingerprint!==fingerprint)throw Error('Resume requires the same file')
       if(complete)throw Error('A cloud movie is already ready')
@@ -292,6 +307,12 @@ export function connect(opts: Options) {
         progress(Math.min(file.size,(i+1)*chunk))
       }
       if(!(await request('finish',{method:'POST'})).ok)throw Error('Cloud upload not finalized')
+    },
+    suspend() {
+      stopped = true
+      window.clearTimeout(retryTimer)
+      socket?.close()
+      reset()
     },
     close() {
       stopped = true
