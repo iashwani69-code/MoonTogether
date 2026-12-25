@@ -102,6 +102,15 @@ function parseRoomId(value: string): string {
   if (link.protocol !== location.protocol || link.origin !== location.origin || link.pathname !== location.pathname || link.search || !guestTokenValid(link.hash.slice(1))) throw Error('invalid invitation')
   return link.hash.slice(1)
 }
+// Opening an invite over an already open home page may only change its hash.
+window.addEventListener('hashchange', () => {
+  const next = location.hash.slice(1)
+  if (!el('home').hidden && guestTokenValid(next)) {
+    token = next
+    host = false
+    configureGuestUi()
+  }
+})
 function state() {
   if (host)
     send({
@@ -336,7 +345,7 @@ el('entry').onsubmit = (e) => {
     host,
     pin,
     cloudAvailable: (available,restricted) => { cloudAvailable = available;cloudRestricted=restricted; el('cloudUpload').hidden = !host || !available || !source;input('cloudAccessCode').hidden=!host||!available||!restricted||!source; },
-    cloudReady: async (url, direct, size, type) => {
+    cloudReady: async (url, direct, size, type, complete) => {
       const previous = cloudActive ? movie.currentTime : 0
       // Stop the peer player before attaching a cloud source. Its buffer
       // notifications and any in-flight setup belong to the previous movie.
@@ -358,7 +367,9 @@ el('entry').onsubmit = (e) => {
       movie.removeAttribute('data-local')
       el('ready').textContent = 'Loading private cloud movie…'
       el('status').textContent = 'Cloud playback · waiting for partner'
-      if (!cloudUpload) el('cloudUpload').hidden = true
+      const canResume = host && !complete && !!source
+      el('cloudUpload').hidden = !canResume
+      input('cloudAccessCode').hidden = !canResume || !cloudRestricted
       input('file').disabled = true
       if (host && previous > 0) {
         movie.addEventListener('loadedmetadata', () => {
@@ -483,7 +494,7 @@ el('cloudUpload').onclick = async () => {
   if(!source||!host||!cloudAvailable||cloudUpload)return
   const code=input('cloudAccessCode').value; if(cloudRestricted&&!code)return notice('Enter your private beta cloud access code.');input('cloudAccessCode').value='';
   const controller=new AbortController();cloudUpload=controller;el('cloudUpload').disabled=true;el('cloudCancel').hidden=false;
-  try{await session.uploadCloud(source,bytes=>{el('ready').textContent='Private upload '+Math.floor(bytes/source!.size*100)+'%'},controller.signal,code)}catch(e){notice(controller.signal.aborted?'Upload paused. Choose the same file and retry.':(e as Error).message)}finally{cloudUpload=undefined;el('cloudUpload').disabled=false;el('cloudCancel').hidden=true;}
+  try{await session.uploadCloud(source,bytes=>{el('ready').textContent='Private upload '+Math.floor(bytes/source!.size*100)+'%'},controller.signal,code)}catch(e){notice(controller.signal.aborted?'Upload paused. Keep this room open and retry the upload.':(e as Error).message)}finally{cloudUpload=undefined;el('cloudUpload').disabled=false;el('cloudCancel').hidden=true;}
 }
 el('cloudCancel').onclick = () => cloudUpload?.abort()
 el('joinToggle').onclick = () => {
@@ -632,11 +643,17 @@ el('fullscreen').onclick = async () => {
     if (document.fullscreenElement) await document.exitFullscreen()
     else {
       const target = call.fullscreenVideo()
-      if (target.requestFullscreen) await target.requestFullscreen()
-      else (target as HTMLVideoElement & { webkitEnterFullscreen(): void }).webkitEnterFullscreen()
+      if (document.fullscreenEnabled && target.requestFullscreen) {
+        await target.requestFullscreen()
+      } else {
+        const video = target as HTMLVideoElement & { webkitEnterFullscreen?: () => void }
+        if (!video.webkitEnterFullscreen) throw Error('No native fullscreen')
+        video.webkitEnterFullscreen()
+      }
     }
   } catch {
-    notice('Use theater mode on this browser.')
+    if (!el('room').classList.contains('theater')) el('theater').click()
+    notice('Fullscreen unavailable. Using theater mode.')
   }
 }
 const clock = (t: number) =>
@@ -715,7 +732,8 @@ setInterval(async () => {
         : 'Direct'
       call.adapt(
         r.availableOutgoingBitrate,
-        !!q && q.droppedVideoFrames > previousDrops + 2,
+        (playing && (blocked || (host && waiting) || movie.readyState < 3)) ||
+          (!!q && q.droppedVideoFrames > previousDrops + 2),
       )
       previousDrops = q?.droppedVideoFrames ?? 0
     }

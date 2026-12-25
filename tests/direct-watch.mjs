@@ -36,6 +36,7 @@ test('Direct cloud MP4 plays before upload finishes and accepts guest controls',
     const hold = Promise.withResolvers()
     t.after(() => hold.resolve())
     let expired = 0
+    let interrupted = false
     const stale = new Set(['/host', '/guest'])
     const mf = new Miniflare(convertV4MiniflareOptions({
       name: 'moon-direct-player', host: '127.0.0.1', port: 0,
@@ -77,6 +78,10 @@ test('Direct cloud MP4 plays before upload finishes and accepts guest controls',
             if (stale.delete(viewer)) {
               expired++
               return new Response(null, { status: 403 })
+            }
+            if (!interrupted && viewer === '/guest' && key.endsWith('/1')) {
+              interrupted = true
+              return new Response(null, { status: 503 })
             }
             assert.ok(parts.has(key))
             return new Response(parts.get(key))
@@ -175,6 +180,8 @@ test('Direct cloud MP4 plays before upload finishes and accepts guest controls',
     const boundary = readRange(CHUNK - 3, CHUNK + 2)
     await waiting.finally(() => hold.resolve())
     assert.deepEqual(await boundary, [...movie.subarray(CHUNK - 3, CHUNK + 3)])
+    assert.equal(interrupted, true)
+    assert.ok(await guest.evaluate(() => window.transfers.every(size => size <= 1024 * 1024)))
     await host.waitForFunction(() => document.querySelector('#cloudCancel').hidden)
     assert.equal(parts.size, Math.ceil(movie.length / CHUNK))
     assert.ok(Buffer.concat([...parts.values()]).equals(movie))
