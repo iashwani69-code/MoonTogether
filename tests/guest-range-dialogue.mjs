@@ -22,12 +22,12 @@ test('Guest alternate AAC UI recovers original '+(webkitGuest?'virtual iPhone MP
   const dir=mkdtempSync(join(tmpdir(),'moon-compat-cloud-'))
   t.after(()=>rmSync(dir,{recursive:true,force:true}))
   const extension=webkitGuest?'mp4':'mkv'
-  const source=join(dir,'dual.'+extension),speech=join(dir,'spoken.wav')
-  ff(['-f','lavfi','-i','flite=text=This is a synthetic center dialogue test:voice=slt','-ar','48000','-ac','1',speech])
+  const source=join(dir,'dual.'+extension),speechFile=join(dir,'spoken.wav')
+  ff(['-f','lavfi','-i','flite=text=This is a synthetic center dialogue test:voice=slt','-ar','48000','-ac','1',speechFile])
   ff(['-f','lavfi','-i','testsrc2=size=1280x720:rate=24',
     '-f','lavfi','-i','sine=frequency=330:sample_rate=48000',
     '-f','lavfi','-i','aevalsrc=0.11*sin(2*PI*440*t)|0.11*sin(2*PI*660*t)|0.18*gte(t\\,1.5)*sin(2*PI*(880+220*gte(t\\,6))*t)|0|0|0:sample_rate=48000:channel_layout=5.1',
-    '-stream_loop','-1','-i',speech,'-filter_complex','[3:a]pan=5.1|FC=0.7*c0[spoken];[2:a][spoken]amix=inputs=2:duration=first:normalize=0[dialogue]',
+    '-stream_loop','-1','-i',speechFile,'-filter_complex','[3:a]pan=5.1|FC=0.7*c0[spoken];[2:a][spoken]amix=inputs=2:duration=first:normalize=0[dialogue]',
     '-t','30','-map','0:v:0','-map','1:a:0','-map','[dialogue]',
     '-c:v','libx264','-preset','ultrafast','-threads','2','-pix_fmt','yuv420p','-g','24',
     '-c:a','aac','-b:a','192k','-metadata:s:a:0','language=eng','-metadata:s:a:1','language=hin',...(webkitGuest?['-movflags','+faststart']:[]),source])
