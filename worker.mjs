@@ -154,6 +154,10 @@ export class Room extends DurableObject {
       const writes=3*Math.ceil(m.size/CHUNK)
       if(b.writes+writes>8000)return fail(429)
       b.active[m.id]=m.size;b.writes+=writes
+    }else if(m.op==='retry-write'){
+      // The reservation already covers the first three upload URLs per part.
+      if(!b.active[m.id]||b.writes>=8000)return fail(429)
+      b.writes++
     }else if(m.op==='reads'){
       if(!b.active[m.id]||!Number.isSafeInteger(m.count)||m.count<1||b.reads+m.count>80000)return fail(429)
       b.reads+=m.count
@@ -202,7 +206,8 @@ export class Room extends DurableObject {
     if(action==='status'&&request.method==='GET')return json({next:manifest.next,chunk:CHUNK,complete:manifest.complete,fingerprint:manifest.fingerprint,direct:manifest.direct})
     if(action==='upload-url'&&request.method==='POST'&&this.cloudDirect()){
       const index=Number(url.searchParams.get('index')),length=partSize(manifest,index)
-      if(manifest.complete||index!==manifest.next||!length||manifest.issued>=3)return fail(429)
+      if(manifest.complete||index!==manifest.next||!length)return fail(429)
+      if(manifest.issued>=3&&!(await this.quota({id:manifest.id,op:'retry-write'})).ok)return fail(429)
       manifest.issued++;manifest.lastIssuedAt=Date.now();await this.persist()
       return json({url:uploadLink(this.env,partKey(manifest.id,index),length)})
     }
@@ -253,7 +258,7 @@ export class Room extends DurableObject {
       const slot=this.room[role], ws=this.socket(role)
       if(!slot||!ws)continue
       const read=randomBytes(32).toString('hex');slot.cloudRead=digest(read)
-      send(ws,{type:'cloud-ready',access:read,size:this.room.cloud.size,mediaType:this.room.cloud.type,direct:this.room.cloud.direct})
+      send(ws,{type:'cloud-ready',access:read,size:this.room.cloud.size,mediaType:this.room.cloud.type,direct:this.room.cloud.direct,complete:this.room.cloud.complete})
     }
     await this.persist()
   }

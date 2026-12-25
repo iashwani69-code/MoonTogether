@@ -12,7 +12,7 @@ type Options = {
   disconnected: () => void
   ended: (locked: boolean) => void
   cloudAvailable?: (available: boolean, restricted:boolean) => void
-  cloudReady?: (url: string, direct: boolean, size: number, type: string) => void
+  cloudReady?: (url: string, direct: boolean, size: number, type: string, complete: boolean) => void
   cloudComplete?: () => void
   cloudMessage?: (payload: unknown) => void
 }
@@ -79,7 +79,9 @@ export function connect(opts: Options) {
   function restart(pc: RTCPeerConnection) {
     if (pc !== peer) return
     reset()
-    if (cloudMode) return
+    // Keep the cloud movie running while retrying calls and chat after a
+    // brief network loss. Bound retries on networks without a direct path.
+    if (cloudMode && peerAttempts >= 3) return
     status(peerAttempts >= 2 ? 'Direct connection unavailable · retrying' : 'Reconnecting peers…')
     send({ type: 'restart' })
   }
@@ -156,6 +158,7 @@ export function connect(opts: Options) {
     direct?: boolean
     size?: number
     mediaType?: string
+    complete?: boolean
   }
   async function receive(m: Signal) {
     if (m.type === 'joined') {
@@ -174,7 +177,7 @@ export function connect(opts: Options) {
       const route = new URL(await routeUrl).searchParams.get('room')!
       const url = new URL('/cloud', location.href)
       url.searchParams.set('room',route);url.searchParams.set('action','read');url.searchParams.set('access',m.access)
-      opts.cloudReady?.(url.href,m.direct===true,m.size??0,m.mediaType??'video/mp4')
+      opts.cloudReady?.(url.href,m.direct===true,m.size??0,m.mediaType??'video/mp4',m.complete !== false)
       return
     }
     if (m.type === 'cloud-complete') { opts.cloudComplete?.();return }
@@ -274,6 +277,10 @@ export function connect(opts: Options) {
       for(let i=next;i<Math.ceil(file.size/chunk);i++){
         let ok=false
         for(let attempt=0;attempt<3;attempt++){
+          if (attempt) {
+            await new Promise(resolve => setTimeout(resolve, 750 * attempt))
+            if (signal.aborted) throw Error('Upload paused')
+          }
           try{const bytes=file.slice(i*chunk,Math.min(file.size,(i+1)*chunk));let part:Response
             if(direct){const signed=await request('upload-url',{method:'POST'},i);if(!signed.ok)throw Error('Cloud upload limit reached');const {url}=await signed.json();if(new URL(url).origin!=='https://moontogether-private-5274.t3.storage.dev')throw Error('Untrusted cloud destination');await fetch(url,{method:'PUT',body:bytes,headers:{'If-None-Match':'*'},signal,referrerPolicy:'no-referrer'}).catch(e=>{if(signal.aborted)throw e});part=await request('commit',{method:'POST'},i)}else part=await request('chunk',{method:'PUT',body:bytes},i)
             if(part.ok){ok=true;break}
@@ -281,7 +288,7 @@ export function connect(opts: Options) {
             if(part.status<500)throw Error('Upload denied')
           }catch(e){if(signal.aborted)throw e}
         }
-        if(!ok)throw Error('Upload interrupted. Select the same file and retry.')
+        if(!ok)throw Error('Upload interrupted. Retry in this room when connected.')
         progress(Math.min(file.size,(i+1)*chunk))
       }
       if(!(await request('finish',{method:'POST'})).ok)throw Error('Cloud upload not finalized')

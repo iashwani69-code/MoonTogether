@@ -82,6 +82,9 @@ test('Signed direct upload keeps quota and revokes access on room close until ex
  assert.equal((await h.request('init',manifest)).status,200)
  const url=await h.request('upload-url',null,{index:'0'});assert.equal(url.status,200)
  assert.equal(new URL((await url.json()).url).searchParams.get('X-Amz-Expires'),'120')
+ // Exhaust the three pre-reserved attempts. A subsequent resume still works
+ // but each additional attempt must pass the monthly write budget.
+ for (let i=0;i<3;i++) assert.equal((await h.request('upload-url',null,{index:'0'})).status,200)
  const closed=once(h.ws,'close');h.ws.send(JSON.stringify({type:'leave'}));await closed
  assert.equal((await h.request('upload-url',null,{index:'0'})).status,403)
  const other=await host();assert.equal((await other.request('init',manifest)).status,429)

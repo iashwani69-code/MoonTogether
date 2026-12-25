@@ -44,18 +44,25 @@ export async function attachCloudSource(
       const { url: download, length } = await info.json()
       if (new URL(download).origin !== 'https://moontogether-private-5274.t3.storage.dev')
         throw Error('Untrusted cloud source')
-      const res = await fetch(download, {
-        signal, cache: 'no-store', referrerPolicy: 'no-referrer', redirect: 'error',
-      })
-      // A presigned GET can expire in a background tab. Reauthorize once
-      // through the room so revocation and the monthly read limit still apply.
-      if (!refreshed && (res.status === 401 || res.status === 403)) {
+      let bytes: ArrayBuffer
+      try {
+        const res = await fetch(download, {
+          signal, cache: 'no-store', referrerPolicy: 'no-referrer', redirect: 'error',
+        })
+        if (!res.ok) {
+          await res.body?.cancel()
+          if (res.status === 401 || res.status === 403 || res.status >= 500)
+            throw new TypeError('Temporary cloud download failure')
+          throw Error('Cloud download denied')
+        }
+        bytes = await res.arrayBuffer()
+      } catch (error) {
+        // A mobile network change can interrupt the body after a successful
+        // GET. Reauthorize once through the same room and quota checks.
+        if (signal.aborted || refreshed || !(error instanceof TypeError)) throw error
         refreshed = true
-        await res.body?.cancel()
         continue
       }
-      if (!res.ok) throw Error('Cloud download interrupted')
-      const bytes = await res.arrayBuffer()
       if (signal.aborted || bytes.byteLength !== length ||
           length !== Math.min(CHUNK, size - index * CHUNK))
         throw Error('Cloud data length mismatch')
@@ -68,7 +75,11 @@ export async function attachCloudSource(
 
   function part(index: number) {
     const old = cache.get(index)
-    if (old) return old
+    if (old) {
+      cache.delete(index)
+      cache.set(index, old)
+      return old
+    }
     let task = pending.get(index)
     if (!task) {
       task = downloadPart(index).finally(() => pending.delete(index))
@@ -95,7 +106,8 @@ export async function attachCloudSource(
         const start = offset % CHUNK
         // Copy only the bytes requested within this part. Keep the cache
         // intact when transferring ownership to the worker.
-        const slice = data.slice(start, start + (end - offset + 1))
+        const length = Math.min(end - offset + 1, 1024 * 1024)
+        const slice = data.slice(start, start + length)
         port.postMessage(new Uint8Array(slice), [slice])
       } catch {
         port.postMessage(null)

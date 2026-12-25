@@ -114,6 +114,7 @@ export function calls(
             return
           }
           stream.addTrack(track)
+          if (kind === 'audio') prioritizeVoice()
           if (kind === 'video') local.srcObject = stream
         } catch (e) {
           track.stop()
@@ -135,6 +136,15 @@ export function calls(
       )
       show()
     }
+  }
+  function prioritizeVoice() {
+    const tx = sender('audio')
+    if (!tx?.track || screenCapture) return
+    const params = tx.getParameters()
+    const encoding = params.encodings[0]
+    if (!encoding || !('priority' in encoding) || encoding.priority === 'high') return
+    encoding.priority = 'high'
+    void tx.setParameters(params).catch(() => {})
   }
   function dropScreen() {
     const captured = screenCapture
@@ -334,6 +344,7 @@ export function calls(
       show()
     },
     adapt(rate: number, overloaded: boolean) {
+      prioritizeVoice()
       const tx = sender('video')
       if (!tx?.track || tx.track.readyState !== 'live') return
       if (overloaded || rate < 1500000) reducedUntil = performance.now() + 15000
