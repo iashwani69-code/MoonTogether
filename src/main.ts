@@ -16,6 +16,21 @@ export function notice(s: string) {
   timer = window.setTimeout(() => (el('notice').textContent = ''), 6500)
 }
 const fragment = location.hash.slice(1)
+type SavedRoom = { token:string; host:boolean; resume:string; name:string; savedAt:number }
+const roomStorageKey = 'moon-room-session-v1'
+function readRoom(): SavedRoom | undefined {
+  try {
+    const r=JSON.parse(sessionStorage.getItem(roomStorageKey)||'null')
+    if(r && typeof r.host==='boolean' && typeof r.name==='string' && typeof r.token==='string' &&
+       (r.host?/^(?:[a-f0-9]{64}|v2-[a-f0-9]{64})$/:/^(?:[a-f0-9]{64}|v2-[a-f0-9]{20})$/).test(r.token) &&
+       /^[a-f0-9]{64}$/.test(r.resume) && Date.now()-r.savedAt < 24*3600000 &&
+       (!fragment||(!r.host&&fragment===r.token))) return r
+  } catch {}
+}
+let savedRoom=readRoom()
+let resuming=false
+function forgetRoom(){savedRoom=undefined;try{sessionStorage.removeItem(roomStorageKey)}catch{};el('resumeRoom').hidden=true}
+function rememberRoom(resume:string){savedRoom={token,host,resume,name,savedAt:Date.now()};try{sessionStorage.setItem(roomStorageKey,JSON.stringify(savedRoom))}catch{}}
 let host = !fragment,
   token = host ? createHostToken() : fragment
 const movie = el<HTMLVideoElement>('movie'),
@@ -41,7 +56,7 @@ let solo = false,
   drift = NaN
 let name = '',
   peer = 'Partner',
-  revision = 0,
+  revision = Date.now(),
   applied = -1,
   lastPing = 0
 const metrics: Record<string, string> = {}
@@ -326,15 +341,23 @@ function disconnect() {
   call.disconnect()
 }
 let session: ReturnType<typeof connect>
+el('resumeRoom').hidden=!savedRoom
+el('resumeRoom').onclick=()=>{
+  if(!savedRoom)return
+  resuming=true;host=savedRoom.host;token=savedRoom.token;input('nickname').value=savedRoom.name
+  if(!host)configureGuestUi()
+  input('pin').value='';input('pin').required=false
+  el<HTMLFormElement>('entry').requestSubmit()
+}
 el('entry').onsubmit = (e) => {
   e.preventDefault()
   if (!(host ? hostTokenValid(token) : guestTokenValid(token))) return notice('Invalid invitation.')
   let pin = input('pin').value
-  if (host && !pin) {
+  if (host && !pin && !resuming) {
     pin = 'MT-' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('')
     input('pin').value = pin
   }
-  if (!validRoomPassword(pin))
+  if (!resuming && !validRoomPassword(pin))
     return notice('Use 4 to 64 characters for your room PIN or password.')
   name = input('nickname').value.trim().slice(0, 32)
   if (!name) return notice('Enter your nickname.')
@@ -344,6 +367,9 @@ el('entry').onsubmit = (e) => {
     token,
     host,
     pin,
+    ...(resuming&&savedRoom?{resume:savedRoom.resume,resumeOnly:true}:{}),
+    joined: resume=>{rememberRoom(resume);resuming=false},
+    fatal:()=>{forgetRoom();resuming=false},
     cloudAvailable: (available,restricted) => { cloudAvailable = available;cloudRestricted=restricted; el('cloudUpload').hidden = !host || !available || !source;input('cloudAccessCode').hidden=!host||!available||!restricted||!source; },
     cloudReady: async (url, direct, size, type, complete) => {
       const previous = cloudActive ? movie.currentTime : 0
@@ -370,7 +396,8 @@ el('entry').onsubmit = (e) => {
       const canResume = host && !complete && !!source
       el('cloudUpload').hidden = !canResume
       input('cloudAccessCode').hidden = !canResume || !cloudRestricted
-      input('file').disabled = true
+      input('file').disabled = !host || complete
+      if(host&&!complete&&!source)el('ready').textContent='Choose the same movie to resume upload';
       if (host && previous > 0) {
         movie.addEventListener('loadedmetadata', () => {
           movie.currentTime = Math.min(previous, movie.duration)
@@ -391,18 +418,18 @@ el('entry').onsubmit = (e) => {
       }
       if (!signal.aborted) send({ type: 'hello', name })
     },
-    cloudComplete: () => { input('cloudAccessCode').hidden=true;el('ready').textContent='Private cloud upload complete';el('cloudUpload').hidden=true; },
+    cloudComplete: () => { input('file').disabled=true;input('cloudAccessCode').hidden=true;el('ready').textContent='Private cloud upload complete';el('cloudUpload').hidden=true; },
     cloudMessage: (payload) => receive(JSON.stringify(payload)),
     status: (s) => {
       if(cloudActive){if(/Waiting|Reconnecting to room|left|closed/i.test(s)){cloudPeer=false;waiting=true;movie.pause();el('status').textContent=s;}return}
       el('status').textContent = s
-      if (!host && s.startsWith('Invalid invitation')) {
+      if (s.startsWith('Invalid invitation') || s === 'Room unavailable' || s === 'Room closed') {
         call.close()
         el('room').hidden = true
         el('home').hidden = false
         input('pin').value = ''
         input('pin').focus()
-        notice(s)
+        notice(s + '. Create or join a new room.')
       }
     },
     disconnected: disconnect,
@@ -429,7 +456,7 @@ el('entry').onsubmit = (e) => {
       if (!host) history.replaceState(null, '', location.pathname)
       dc = control
       pc = connection
-      input('file').disabled = true
+      input('file').disabled = !host || !cloudAvailable
       call.attach(connection)
       if(cloudActive){control.onmessage=(e)=>receive(e.data);return}
       control.onmessage = (e) => receive(e.data)
@@ -476,7 +503,7 @@ input('file').onchange = async () => {
     )
   )
     return notice('Unrecognized video container.')
-  if (dc)
+  if (dc && !cloudAvailable)
     return notice(
       'Choose the movie before inviting. Leave to start another room.',
     )
@@ -484,17 +511,18 @@ input('file').onchange = async () => {
   source = f
   el('cloudUpload').hidden = !cloudAvailable || !host
   input('cloudAccessCode').hidden=!cloudAvailable||!host||!cloudRestricted
-  movie.dataset.local = 'true'
-  movie.src = URL.createObjectURL(f)
-  movie.load()
-  el('ready').textContent = 'Checking movie…'
-  movie.onloadeddata = () => (el('ready').textContent = 'Movie ready')
+  if(!cloudActive){
+    movie.dataset.local = 'true'
+    movie.src = URL.createObjectURL(f)
+    movie.load()
+    el('ready').textContent = 'Movie ready · select Upload privately to cloud'
+  }else el('ready').textContent='File selected · press Upload privately to cloud to resume'
 }
 el('cloudUpload').onclick = async () => {
   if(!source||!host||!cloudAvailable||cloudUpload)return
   const code=input('cloudAccessCode').value; if(cloudRestricted&&!code)return notice('Enter your private beta cloud access code.');input('cloudAccessCode').value='';
-  const controller=new AbortController();cloudUpload=controller;el('cloudUpload').disabled=true;el('cloudCancel').hidden=false;
-  try{await session.uploadCloud(source,bytes=>{el('ready').textContent='Private upload '+Math.floor(bytes/source!.size*100)+'%'},controller.signal,code)}catch(e){notice(controller.signal.aborted?'Upload paused. Keep this room open and retry the upload.':(e as Error).message)}finally{cloudUpload=undefined;el('cloudUpload').disabled=false;el('cloudCancel').hidden=true;}
+  const controller=new AbortController();cloudUpload=controller;el('cloudUpload').disabled=true;el('cloudCancel').hidden=false;el('ready').textContent='Starting private cloud upload…';
+  try{await session.uploadCloud(source,bytes=>{el('ready').textContent='Private upload '+Math.floor(bytes/source!.size*100)+'%'},controller.signal,code)}catch(e){const detail=controller.signal.aborted?'Upload paused. Resume the room and reselect the same file.':(e as Error).message;el('ready').textContent=detail;notice(detail)}finally{cloudUpload=undefined;el('cloudUpload').disabled=false;el('cloudCancel').hidden=true;}
 }
 el('cloudCancel').onclick = () => cloudUpload?.abort()
 el('joinToggle').onclick = () => {
@@ -513,6 +541,7 @@ el<HTMLFormElement>('joinEntry').onsubmit = (event) => {
     host = false
     token = guestToken
     configureGuestUi()
+    resuming=false
     input('nickname').value = guestName
     input('pin').value = pin
     // No password or room ID is saved to storage or included in the URL.
@@ -584,6 +613,9 @@ el('share').onclick = async () => {
   input('inviteLink').value = url
   input('inviteRoomId').value = toRoomId(guestToken)
   input('invitePassword').value = input('pin').value
+  el('inviteCopyPassword').disabled=!input('pin').value
+  el('inviteRevealPassword').disabled=!input('pin').value
+  if(!input('pin').value)el('inviteStatus').textContent='Use the original room password; it is not stored.'
   el('invitePanel').hidden = false
   // Keep the original share action, but also display the link for manual copying.
   if (navigator.share) {
@@ -593,18 +625,20 @@ el('share').onclick = async () => {
 }
 
 el('leave').onclick = () => {
-  cloudCleanup();cloudUpload?.abort()
+  forgetRoom();cloudCleanup();cloudUpload?.abort()
   session?.close()
   history.replaceState(null, '', location.pathname)
   location.reload()
 }
 window.addEventListener('pagehide', () => {
+  if(session&&savedRoom&&savedRoom.token===token)rememberRoom(savedRoom.resume)
   cloudCleanup();cloudUpload?.abort()
-  session?.close()
+  session?.suspend()
   call.close()
   disconnect()
   if (source) URL.revokeObjectURL(movie.src)
 })
+window.addEventListener('pageshow', (event)=>{if(event.persisted&&savedRoom)location.reload()})
 el('lock').onclick = () => session.lock(toggle('lock'))
 export function toggle(id: string) {
   const b = el(id),

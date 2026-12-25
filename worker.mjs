@@ -6,7 +6,7 @@ import { configured as tigrisConfigured, uploadLink, downloadLink, tigrisHead, t
 import { CHUNK, MAX_CLOUD_BYTES, validManifest, partSize, partKey, readPart, movieResponse, parseRange, cloudControl, fastStart, json, fail } from './cloud-media.mjs'
 
 const HOUR = 3600000
-const RESERVE = 90000
+const RESERVE = 15 * 60000
 const token = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 const digest = value => createHash('sha256').update(value).digest('hex')
 const equal = (a, b) => token(a) && token(b) && timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'))
@@ -339,23 +339,23 @@ export class Room extends DurableObject {
       if (!a.role) {
         if (a.joinBy <= Date.now() || m.type !== 'join' || !roomToken(m.token, m.host) || !token(m.resume) ||
             typeof m.host !== 'boolean' || typeof m.pin !== 'string' ||
-            (m.pin.length < 4 || m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin)) || !equal(routeOf(m.token, m.host), a.route)) return close(ws, 4003, denyText)
+            (m.resumeOnly !== true && (m.pin.length < 4 || m.pin.length > 64 || /[\u0000-\u001f\u007f]/.test(m.pin))) || !equal(routeOf(m.token, m.host), a.route)) return close(ws, 4003, denyText)
         const key = m.host ? guestKey(m.token) : m.token
         const pin = digest(key + m.pin), resume = digest(m.resume)
         if (!this.room) {
-          if (!m.host) return close(ws, 4003, denyText)
+          if (!m.host || m.resumeOnly === true) return close(ws, 4003, denyText)
           this.room = { pin, created: Date.now(), locked: false, failures: {}, generation: 0 }
         }
         if(this.room.closed)return close(ws,4003,denyText)
         const role = m.host ? 'host' : 'guest', slot = this.room[role]
-        if (slot && !equal(slot.resume, resume)) return close(ws, 4003, denyText)
+        if ((m.resumeOnly === true && !slot) || (slot && !equal(slot.resume, resume))) return close(ws, 4003, denyText)
         if (!m.host && !slot) {
           if (this.room.locked || Date.now() - this.room.created > 6 * HOUR) return close(ws, 4003, denyText)
           const allowed = allowance(this.room.failures, 'pin', 5)
           await this.persist()
           if (!allowed) return close(ws, 4003, denyText)
         }
-        if (!equal(this.room.pin, pin)) return close(ws, 4003, denyText)
+        if (m.resumeOnly !== true && !equal(this.room.pin, pin)) return close(ws, 4003, denyText)
         this.room[role] = { id: a.id, resume, iceServers: slot?.iceServers }
         a.role = role
         ws.serializeAttachment(a)

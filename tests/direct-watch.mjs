@@ -189,7 +189,18 @@ test('Direct cloud MP4 plays before upload finishes and accepts guest controls',
     await both(() => movie.paused && !movie.seeking && movie.currentTime >= 10)
     await guest.tap('#play')
     await both(() => !movie.paused && movie.currentTime > 12)
+    // Both saved opaque session credentials survive reload without a stored PIN.
+    await host.reload();await host.locator('#resumeRoom').waitFor({state:'visible'})
+    assert.equal(await host.inputValue('#pin'),'')
+    await host.tap('#resumeRoom');await host.waitForFunction(playable)
+    await host.tap('#share');assert.equal(await host.inputValue('#inviteRoomId'),room);await host.tap('#inviteClose')
+    await guest.reload();await guest.locator('#resumeRoom').waitFor({state:'visible'})
+    await guest.tap('#resumeRoom');await guest.waitForFunction(playable)
+    await both(() => !document.querySelector('#play').disabled)
+    await host.tap('#play');await both(() => !movie.paused && movie.currentTime > 0.5)
     await host.tap('#leave')
+    await host.locator('#entry').waitFor({state:'visible'})
+    assert.equal(await host.locator('#resumeRoom').isVisible(),false)
     await guest.waitForFunction(() => !movie.hasAttribute('src') && movie.paused &&
       document.querySelector('#play').disabled)
     t.diagnostic('Cross-part bytes, guest seek and resume, and guest teardown verified')
