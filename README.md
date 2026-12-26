@@ -23,7 +23,7 @@ MoonTogether lets two people watch a video they have permission to share, in a p
 It is designed for long-distance movie nights, friends watching a personal video, and shared viewing of independently owned or authorized media. The original compressed movie video is preserved on the file-playback path rather than recompressed to a lower resolution.
 
 <p align="center">
-  <img src="docs/home.png" alt="MoonTogether landing page with private room creation and joining" width="90%">
+  <img src="docs/demo/home.jpg" alt="MoonTogether landing page with private room creation and joining" width="90%">
 </p>
 
 ## Why use it?
@@ -40,8 +40,18 @@ It is designed for long-distance movie nights, friends watching a personal video
 | **Mobile-friendly interface** | Responsive browser UI, theater/fullscreen controls and support for local file selection, including Downloads. |
 
 <p align="center">
-  <img src="docs/room.png" alt="Representative test watch room with two viewers, playback, calls and chat" width="90%">
+  <img src="docs/demo/watch-room.jpg" alt="Actual local demo watch room showing shared playback and chat controls" width="90%">
 </p>
+
+## Product walkthrough
+
+[Watch the 9.6-second silent demo (MP4)](docs/demo/walkthrough.mp4) — a guest plays, pauses, opens the audio correction panel, selects Hindi AAC, resumes, and restores the original audio.
+
+<p align="center">
+  <a href="docs/demo/walkthrough.mp4"><img src="docs/demo/guest-audio.jpg" alt="Actual guest audio correction controls with Hindi AAC selected" width="90%"></a>
+</p>
+
+*The screenshots and video show the actual application in an isolated local two-viewer Chromium demonstration with a generated test clip. No real movie, personal conversation or private room credentials are included. This is a UI walkthrough, not a physical-device or live-production performance certification.*
 
 ## Quick start
 
