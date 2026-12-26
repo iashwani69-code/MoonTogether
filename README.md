@@ -8,10 +8,10 @@
   <a href="https://moontogether.pages.dev/"><strong>🌙 Open MoonTogether →</strong></a>
   <br><br>
 
-  [![Live app](https://img.shields.io/badge/Live%20app-MoonTogether-cc7bb0?style=flat-square)](https://moontogether.pages.dev/)
-  [![License: MIT](https://img.shields.io/badge/License-MIT-d990bc?style=flat-square)](LICENSE)
-  [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-  [![CI](https://github.com/iashwani69-code/MoonTogether/actions/workflows/verify.yml/badge.svg)](https://github.com/iashwani69-code/MoonTogether/actions/workflows/verify.yml)
+  <a href="https://moontogether.pages.dev/"><img alt="Live app" src="https://img.shields.io/badge/Live%20app-MoonTogether-cc7bb0?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-d990bc?style=flat-square"></a>
+  <a href="https://www.typescriptlang.org/"><img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white"></a>
+  <a href="https://github.com/iashwani69-code/MoonTogether/actions/workflows/verify.yml"><img alt="CI" src="https://github.com/iashwani69-code/MoonTogether/actions/workflows/verify.yml/badge.svg"></a>
 </div>
 
 ---
